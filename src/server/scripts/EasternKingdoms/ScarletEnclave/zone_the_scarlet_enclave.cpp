@@ -148,12 +148,13 @@ enum QuestAnEndToAllThings
 
     SAY_CRUSADER_AGGRO              = 0,
 
-    EVENT_TAKE_OFF                  = 1,
-
-    POINT_TAKE_OFF                  = 1,
-
     NPC_HEARTHGLEN_CRUSADER         = 29102,
     NPC_TIRISFAL_CRUSADER           = 29103
+};
+
+enum Frostbrood
+{
+    SAY_0 = 0
 };
 
 class npc_frostbrood_vanquisher : public VehicleAI
@@ -161,18 +162,12 @@ class npc_frostbrood_vanquisher : public VehicleAI
 public:
     npc_frostbrood_vanquisher(Creature* creature) : VehicleAI(creature) { }
 
-    void JustDied(Unit* /*killer*/) override
+    void IsSummonedBy(WorldObject* summoner) override
     {
-        me->DespawnOrUnsummon(3s, 0s);
-    }
-
-    void TakeJump(Unit* passenger)
-    {
-        Position pos = me->GetPosition();
-        pos.m_positionY -= 10.0f;
-        pos.m_positionZ += 8.0f;
-        me->SetPosition(pos);
-        passenger->SetSpeedRate(MOVE_RUN, 5.0f);
+        if (Player* player = summoner->ToPlayer())
+        {
+            sCreatureTextMgr->SendChat(me, SAY_0, player, CHAT_MSG_ADDON, LANG_ADDON, TEXT_RANGE_NORMAL, 0, TEAM_NEUTRAL, false, player);
+        }
     }
 
     void PassengerBoarded(Unit* passenger, int8 seatId, bool apply) override
@@ -189,36 +184,8 @@ public:
                 }
             }
 
-            events.ScheduleEvent(EVENT_TAKE_OFF, 0s);
-            me->CastSpell(passenger, VEHICLE_SPELL_PARACHUTE, true);
             passenger->RemoveAurasDueToSpell(SPELL_BOUNDARY_WARNING);
             TakeJump(passenger);
-            RemoveVehicleFlag();
-        }
-    }
-
-    void UpdateAI(uint32 diff) override
-    {
-        events.Update(diff);
-
-        while (uint32 eventId = events.ExecuteEvent())
-        {
-            switch (eventId)
-            {
-                case EVENT_TAKE_OFF:
-                {
-                    me->DespawnOrUnsummon(4050);
-                    me->SetCanFly(true);
-                    me->SetOrientation(2.5f);
-                    me->SetSpeedRate(MOVE_FLIGHT, 1.0f);
-                    me->SetUnitMovementFlags(MOVEMENTFLAG_FLYING);
-                    Position pos = me->GetPosition();
-                    Position offset = { 14.0f, 14.0f, 16.0f, 0.0f };
-                    pos.RelocateOffset(offset);
-                    me->GetMotionMaster()->MovePoint(POINT_TAKE_OFF, pos);
-                    break;
-                }
-            }
         }
     }
 };
@@ -255,14 +222,14 @@ class spell_devour_humanoid : public SpellScript
     }
 };
 
-struct npc_crusader : public ArcherAI
+struct npc_crusader : public CreatureAI
 {
 public:
-    npc_crusader(Creature* creature) : ArcherAI(creature) { }
+    npc_crusader(Creature* creature) : CreatureAI(creature) { }
 
     void Reset() override
     {
-        me->RemoveUnitFlag(UNIT_FLAG_STUNNED);
+        me->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
     }
 
     void JustEngagedWith(Unit* /*who*/) override
@@ -273,47 +240,32 @@ public:
     void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
     {
         if (spell->Id == SPELL_DEVOUR_HUMANOID)
-        {
-            me->CombatStop(true);
-            me->SetUnitFlag(UNIT_FLAG_STUNNED);
-        }
+            return;
     }
-};
 
-enum Frostbrood
-{
-    SAY_0 = 0
+    void UpdateAI(uint32 /*diff*/) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        DoMeleeAttackIfReady();
+    }
 };
 
 class spell_12779_call_of_the_frostbrood : public SpellScript
 {
     PrepareSpellScript(spell_12779_call_of_the_frostbrood);
 
-    bool Validate(SpellInfo const* spellInfo) override
+    void SetDest(SpellDestination& dest)
     {
-        return ValidateSpellInfo({ uint32(spellInfo->GetEffect(EFFECT_0).CalcValue()) });
-    }
-
-    void HandleSummon(SpellEffIndex effIndex)
-    {
-        PreventHitDefaultEffect(effIndex);
-        uint32 entry = uint32(GetSpellInfo()->Effects[effIndex].MiscValue);
-        uint32 spellId = GetSpellInfo()->Effects[EFFECT_0].CalcValue();
-        Unit* caster = GetCaster();
-        Position pos = caster->GetPosition();
-        pos.m_positionZ += 5.0f;
-        Player* player = caster->ToPlayer();
-
-        if (Creature* frostbrood = caster->SummonCreature(entry, pos))
-        {
-            caster->CastSpell(frostbrood, spellId, true);
-            sCreatureTextMgr->SendChat(frostbrood, SAY_0, player, CHAT_MSG_ADDON, LANG_ADDON, TEXT_RANGE_NORMAL, 0, TEAM_NEUTRAL, false, player);
-        }
+        // Adjust effect summon position
+        Position const offset = { 0.0f, 0.0f, 5.0f, 0.0f };
+        dest.RelocateOffset(offset);
     }
 
     void Register() override
     {
-        OnEffectHit += SpellEffectFn(spell_12779_call_of_the_frostbrood::HandleSummon, EFFECT_0, SPELL_EFFECT_SUMMON);
+        OnDestinationTargetSelect += SpellDestinationTargetSelectFn(spell_12779_call_of_the_frostbrood::SetDest, EFFECT_0, TARGET_DEST_CASTER);
     }
 };
 
