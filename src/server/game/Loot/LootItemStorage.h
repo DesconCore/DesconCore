@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,6 +18,7 @@
 #ifndef ACORE_LOOTITEMSTORAGE_H
 #define ACORE_LOOTITEMSTORAGE_H
 
+#include "DatabaseEnvFwd.h"
 #include "Item.h"
 #include "LootMgr.h"
 #include <list>
@@ -57,14 +58,15 @@ public:
     static LootItemStorage* instance();
 
     void LoadStorageFromDB();
-    void RemoveEntryFromDB(ObjectGuid containerGUID, uint32 itemid, uint32 count, uint32 itemIndex);
+    void RemoveEntryFromDB(ObjectGuid containerGUID, uint32 itemid, uint32 count, uint32 itemIndex, CharacterDatabaseTransaction trans = nullptr);
 
     void AddNewStoredLoot(Loot* loot, Player* player);
     bool LoadStoredLoot(Item* item, Player* player);
+    [[nodiscard]] bool HasStoredLoot(ObjectGuid containerGUID) const;
 
-    void RemoveStoredLootItem(ObjectGuid containerGUID, uint32 itemid, uint32 count, Loot* loot, uint32 itemIndex);
-    void RemoveStoredLootMoney(ObjectGuid containerGUID, Loot* loot);
-    void RemoveStoredLoot(ObjectGuid containerGUID);
+    void RemoveStoredLootItem(ObjectGuid containerGUID, uint32 itemid, uint32 count, Loot* loot, uint32 itemIndex, CharacterDatabaseTransaction trans = nullptr);
+    void RemoveStoredLootMoney(ObjectGuid containerGUID, Loot* loot, CharacterDatabaseTransaction trans = nullptr);
+    void RemoveStoredLoot(ObjectGuid containerGUID, CharacterDatabaseTransaction trans = nullptr);
 
 private:
     LootItemContainer lootItemStore;

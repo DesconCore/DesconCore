@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,14 +18,17 @@
 #include "AchievementCriteriaScript.h"
 #include "AreaDefines.h"
 #include "CreatureScript.h"
+#include "GridNotifiers.h"
 #include "PassiveAI.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellMgr.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
 #include "ulduar.h"
+#include <algorithm>
 
 enum HodirSpellData
 {
@@ -45,12 +48,15 @@ enum HodirSpellData
     SPELL_SAFE_AREA                     = 65705,
     SPELL_SAFE_AREA_TRIGGERED           = 62464,
     SPELL_SHATTER_CHEST                 = 62501,
+    SPELL_SHATTER_CHEST_TIMER           = 65272,
 
     SPELL_ICICLE_BOSS_AURA              = 62227,
     SPELL_ICICLE_TBBA                   = 63545,
 
     SPELL_ICICLE_VISUAL_UNPACKED        = 62234,
     SPELL_ICICLE_VISUAL_PACKED          = 62462,
+    SPELL_ICICLE_FORCE_CAST             = 62476,
+    SPELL_ICICLE_FORCE_CAST_H           = 62477,
     SPELL_ICICLE_VISUAL_FALLING         = 62453,
     SPELL_ICICLE_FALL_EFFECT_UNPACKED   = 62236,
     SPELL_ICICLE_FALL_EFFECT_PACKED     = 62460,
@@ -58,8 +64,7 @@ enum HodirSpellData
     SPELL_ICE_SHARDS_BIG                = 65370,
     SPELL_SNOWDRIFT                     = 62463,
 
-    SPELL_FROZEN_BLOWS_10               = 62478,
-    SPELL_FROZEN_BLOWS_25               = 63512,
+    SPELL_FROZEN_BLOWS                  = 62478,
 
     // Helpers:
     SPELL_PRIEST_DISPELL_MAGIC          = 63499,
@@ -70,9 +75,8 @@ enum HodirSpellData
     SPELL_DRUID_STARLIGHT_AREA_AURA     = 62807,
 
     SPELL_SHAMAN_LAVA_BURST             = 61924,
-    SPELL_SHAMAN_STORM_CLOUD_10         = 65123,
-    SPELL_SHAMAN_STORM_CLOUD_25         = 65133,
-    SPELL_SHAMAN_STORM_POWER_10         = 63711,
+    SPELL_SHAMAN_STORM_CLOUD            = 65123,
+    SPELL_SHAMAN_STORM_POWER            = 63711,
     SPELL_SHAMAN_STORM_POWER_25         = 65134,
 
     SPELL_MAGE_FIREBALL                 = 61909,
@@ -124,8 +128,6 @@ enum HodirEvents
     EVENT_FREEZE                        = 4,
     EVENT_SMALL_ICICLES_ENABLE          = 5,
     EVENT_HARD_MODE_MISSED              = 6,
-    EVENT_DESPAWN_CHEST                 = 7,
-    EVENT_FAIL_HM                       = 8,
 
     EVENT_TRY_FREE_HELPER               = 10,
     EVENT_PRIEST_DISPELL_MAGIC          = 11,
@@ -138,6 +140,11 @@ enum HodirEvents
     EVENT_MAGE_TOASTY_FIRE              = 18,
     EVENT_MAGE_FIREBALL                 = 19,
     EVENT_MAGE_MELT_ICE                 = 20,
+
+    EVENT_VICTORY_CHEER_2               = 21,
+    EVENT_VICTORY_CHEER_3               = 22,
+    EVENT_VICTORY_DANCE                 = 23,
+    EVENT_VICTORY_DESPAWN               = 24,
 };
 
 enum HodirText
@@ -153,9 +160,6 @@ enum HodirText
     TEXT_EMOTE_BLOW     = 8,
 };
 
-#define SPELL_FROZEN_BLOWS              RAID_MODE(SPELL_FROZEN_BLOWS_10, SPELL_FROZEN_BLOWS_25)
-#define SPELL_SHAMAN_STORM_CLOUD        RAID_MODE(SPELL_SHAMAN_STORM_CLOUD_10, SPELL_SHAMAN_STORM_CLOUD_25)
-
 enum HodirSounds
 {
     SOUND_HODIR_AGGRO                   = 15552,
@@ -167,1036 +171,1047 @@ enum HodirSounds
     SOUND_HODIR_BERSERK                 = 15558,
 };
 
+enum HodirHelperActions
+{
+    ACTION_VICTORY_EMOTE                = 1,
+};
+
 struct HodirHelperData
 {
     uint32 id;
-    float x, y;
+    Position pos;
 };
 HodirHelperData hhd[4][4] =
 {
     // Alliance:
     {
-        {NPC_PAN_FIELD_MEDIC_PENNY, 2020.46f, -236.74f},
-        {NPC_DAN_ELLIE_NIGHTFEATHER, 2007.21f, -241.57f},
-        {NPC_SAN_ELEMENTALIST_AVUUN, 1999.14f, -230.69f},
-        {NPC_MAN_MISSY_FLAMECUFFS, 1984.38f, -242.57f}
+        {NPC_PAN_FIELD_MEDIC_PENNY, {1983.75f, -243.36f, 432.767f, 1.5708f}},
+        {NPC_DAN_ELLIE_NIGHTFEATHER, {1999.90f, -230.50f, 432.758f, 1.5359f}},
+        {NPC_SAN_ELEMENTALIST_AVUUN, {2010.06f, -243.46f, 432.767f, 1.3614f}},
+        {NPC_MAN_MISSY_FLAMECUFFS, {2021.12f, -236.65f, 432.767f, 1.9373f}}
     },
     {
-        {NPC_PAH_FIELD_MEDIC_JESSI, 2012.29f, -233.70f},
-        {NPC_DAH_EIVI_NIGHTFEATHER, 1995.75f, -241.32f},
-        {NPC_SAH_ELEMENTALIST_MAHFUUN, 1989.31f, -234.26f},
-        {NPC_MAH_SISSY_FLAMECUFFS, 1977.87f, -233.99f}
+        {NPC_PAH_FIELD_MEDIC_JESSI, {2013.20f, -232.35f, 432.752f, 1.9897f}},
+        {NPC_DAH_EIVI_NIGHTFEATHER, {1976.41f, -235.07f, 432.752f, 0.9250f}},
+        {NPC_SAH_ELEMENTALIST_MAHFUUN, {1988.79f, -234.15f, 432.752f, 1.2043f}},
+        {NPC_MAH_SISSY_FLAMECUFFS, {1997.36f, -241.95f, 432.752f, 1.4835f}}
     },
     // Horde:
     {
-        {NPC_PHN_BATTLEPRIEST_ELIZA, 2020.46f, -236.74f},
-        {NPC_DHN_TOR_GREYCLOUD, 2007.21f, -241.57f},
-        {NPC_SHN_SPIRITWALKER_YONA, 1999.14f, -230.69f},
-        {NPC_MHN_VEESHA_BLAZEWEAVER, 1984.38f, -242.57f}
+        {NPC_PHN_BATTLEPRIEST_ELIZA, {1983.75f, -243.36f, 432.767f, 1.5708f}},
+        {NPC_DHN_TOR_GREYCLOUD, {1999.90f, -230.50f, 432.758f, 1.5359f}},
+        {NPC_SHN_SPIRITWALKER_YONA, {2010.06f, -243.46f, 432.767f, 1.3614f}},
+        {NPC_MHN_VEESHA_BLAZEWEAVER, {2021.12f, -236.65f, 432.767f, 1.9373f}}
     },
     {
-        {NPC_PHH_BATTLEPRIEST_GINA, 2012.29f, -233.70f},
-        {NPC_DHH_KAR_GREYCLOUD, 1995.75f, -241.32f},
-        {NPC_SHH_SPIRITWALKER_TARA, 1989.31f, -234.6f},
-        {NPC_MHH_AMIRA_BLAZEWEAVER, 1977.87f, -233.99f}
+        {NPC_PHH_BATTLEPRIEST_GINA, {2013.20f, -232.35f, 432.752f, 1.9897f}},
+        {NPC_DHH_KAR_GREYCLOUD, {1976.41f, -235.07f, 432.752f, 0.9250f}},
+        {NPC_SHH_SPIRITWALKER_TARA, {1988.79f, -234.15f, 432.752f, 1.2043f}},
+        {NPC_MHH_AMIRA_BLAZEWEAVER, {1997.36f, -241.95f, 432.752f, 1.4835f}}
     }
 };
 
-class boss_hodir : public CreatureScript
+struct boss_hodir : public BossAI
 {
-public:
-    boss_hodir() : CreatureScript("boss_hodir") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    boss_hodir(Creature* creature) : BossAI(creature, BOSS_HODIR)
     {
-        return GetUlduarAI<boss_hodirAI>(pCreature);
+        if (!me->IsAlive())
+            instance->SetBossState(BOSS_HODIR, DONE);
     }
 
-    struct boss_hodirAI : public ScriptedAI
+    ObjectGuid Helpers[8];
+    bool berserk{ false };
+    bool bAchievCheese{ true };
+    bool bAchievGettingCold{ true };
+    bool bAchievCacheRare{ true };
+    bool bAchievCoolestFriends{ true };
+    uint16 addSpawnTimer{ 0 };
+
+    // Used to make Hodir disengage whenever he leaves his room
+    const Position ENTRANCE_DOOR{ 1999.160034f, -297.792999f, 431.960999f, 0 };
+    const Position EXIT_DOOR{ 1999.709961f, -166.259003f, 432.822998f, 0 };
+
+    void JustExitedCombat() override
     {
-        boss_hodirAI(Creature* pCreature) : ScriptedAI(pCreature), summons(me)
+        EngagementOver();
+        if (me->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
+            return;
+        EnterEvadeMode(EVADE_REASON_NO_HOSTILES);
+    }
+
+    void Reset() override
+    {
+        _Reset();
+        berserk = false;
+        bAchievCheese = true;
+        bAchievGettingCold = true;
+        bAchievCacheRare = true;
+        bAchievCoolestFriends = true;
+        me->SetSheath(SHEATH_STATE_MELEE);
+
+        // Reset the spells cast after wipe
+        me->RemoveAllAuras();
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_BITING_COLD_PLAYER_AURA);
+
+        // Reset helpers
+        if (!summons.size())
+            SpawnHelpers();
+    }
+
+    // CREATURE_FLAG_EXTRA_HARD_RESET despawns Hodir on evade, so a wiped attempt ends with him
+    // respawning: the point at which a Rare Cache shattered on that attempt comes back too.
+    void JustRespawned() override
+    {
+        instance->SetData(DATA_HODIR_HM_RESET, 0);
+    }
+
+    void JustEngagedWith(Unit*  /*who*/) override
+    {
+        me->CastSpell(me, SPELL_BITING_COLD_BOSS_AURA, true);
+        // Hard mode timer: periodic dummy aura whose tick shatters the Rare Cache (sniffed on retail)
+        me->CastSpell(me, SPELL_SHATTER_CHEST_TIMER, true);
+        SmallIcicles(true);
+        events.Reset();
+        events.ScheduleEvent(EVENT_FLASH_FREEZE, 48s, 49s);
+        events.ScheduleEvent(EVENT_FREEZE, 17s, 20s);
+        events.ScheduleEvent(EVENT_BERSERK, 8min);
+        Talk(TEXT_AGGRO);
+
+        // Helpers spawn IMMUNE_TO_NPC so idle bosses (e.g. Freya's Ground Tremor, #26330) can't tag
+        // them; drop it on engage. TODO: confirm timing - sniffs may clear it per-helper on unfreeze.
+        for (uint8 i = 0; i < 8; ++i)
+            if (Creature* helper = GetHelper(i))
+                helper->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
+
+        if (instance->GetBossState(BOSS_HODIR) != DONE)
+            instance->SetBossState(BOSS_HODIR, IN_PROGRESS);
+    }
+
+    GameObject* GetHardmodeChest()
+    {
+        if (GameObject* go = instance->GetGameObject(DATA_HODIR_CHEST_HARD))
+            return go;
+        return instance->GetGameObject(DATA_HODIR_CHEST_HARD_HERO);
+    }
+
+    void DoAction(int action) override
+    {
+        if (action)
         {
-            pInstance = pCreature->GetInstanceScript();
-            if (!me->IsAlive())
-                if (pInstance)
-                    pInstance->SetData(TYPE_HODIR, DONE);
-        }
-
-        InstanceScript* pInstance;
-        EventMap events;
-        SummonList summons;
-        ObjectGuid Helpers[8];
-        bool berserk{ false };
-        bool bAchievCheese{ true };
-        bool bAchievGettingCold{ true };
-        bool bAchievCacheRare{ true };
-        bool bAchievCoolestFriends{ true };
-        uint16 addSpawnTimer{ 0 };
-
-        // Used to make Hodir disengage whenever he leaves his room
-        const Position ENTRANCE_DOOR{ 1999.160034f, -297.792999f, 431.960999f, 0 };
-        const Position EXIT_DOOR{ 1999.709961f, -166.259003f, 432.822998f, 0 };
-
-        void Reset() override
-        {
-            events.Reset();
-            summons.DespawnAll();
-            berserk = false;
-            bAchievCheese = true;
-            bAchievGettingCold = true;
-            bAchievCacheRare = true;
-            bAchievCoolestFriends = true;
-            me->SetSheath(SHEATH_STATE_MELEE);
-
-            // Reset the spells cast after wipe
-            me->RemoveAllAuras();
-            pInstance->DoRemoveAurasDueToSpellOnPlayers(SPELL_BITING_COLD_PLAYER_AURA);
-
-            if (pInstance && pInstance->GetData(TYPE_HODIR) != DONE)
+            switch (action)
             {
-                pInstance->SetData(TYPE_HODIR, NOT_STARTED);
-            }
-
-            if (GameObject* go = me->FindNearestGameObject(GO_HODIR_FRONTDOOR, 900.0f))
-            {
-                go->SetGoState(GO_STATE_ACTIVE);
-            }
-
-            // Reset helpers
-            if (!summons.size())
-                SpawnHelpers();
-        }
-
-        void JustEngagedWith(Unit*  /*pWho*/) override
-        {
-            me->CastSpell(me, SPELL_BITING_COLD_BOSS_AURA, true);
-            SmallIcicles(true);
-            events.Reset();
-            events.ScheduleEvent(EVENT_FLASH_FREEZE, 48s, 49s);
-            events.ScheduleEvent(EVENT_FREEZE, 17s, 20s);
-            events.ScheduleEvent(EVENT_BERSERK, 8min);
-            events.ScheduleEvent(EVENT_HARD_MODE_MISSED, 3min);
-            Talk(TEXT_AGGRO);
-
-            if (pInstance && pInstance->GetData(TYPE_HODIR) != DONE)
-            {
-                pInstance->SetData(TYPE_HODIR, IN_PROGRESS);
-            }
-
-            if (GameObject* go = me->FindNearestGameObject(GO_HODIR_FRONTDOOR, 300.0f))
-            {
-                go->SetGoState(GO_STATE_READY);
-            }
-        }
-
-        void DoAction(int action) override
-        {
-            if (action)
-            {
-                switch (action)
-                {
-                    case EVENT_FAIL_HM:
-                        if (pInstance)
-                        {
-                            if (GameObject* go = pInstance->instance->GetGameObject(pInstance->GetGuidData(GO_HODIR_CHEST_HARD)))
-                            {
-                                go->SetGoState(GO_STATE_ACTIVE);
-                                events.ScheduleEvent(EVENT_DESPAWN_CHEST, 3s);
-                            }
-                        }
-                        break;
-                }
-            }
-        }
-
-        void SmallIcicles(bool enable)
-        {
-            if (enable)
-                me->CastSpell(me, SPELL_ICICLE_BOSS_AURA, true);
-            else
-                me->RemoveAura(SPELL_ICICLE_BOSS_AURA);
-        }
-
-        void SpellHitTarget(Unit* target, SpellInfo const* spell) override
-        {
-            switch (spell->Id)
-            {
-                case SPELL_ICICLE_TBBA:
-                    me->CastSpell(target, SPELL_ICICLE_VISUAL_UNPACKED, true);
-                    break;
-                case SPELL_FLASH_FREEZE_VISUAL:
-                    {
-                        std::list<Creature*> fires;
-                        me->GetCreaturesWithEntryInRange(fires, 200.0f, NPC_TOASTY_FIRE);
-                        for (std::list<Creature*>::iterator itr = fires.begin(); itr != fires.end(); ++itr)
-                            (*itr)->AI()->DoAction(1); // remove it
-                    }
-                    break;
-            }
-        }
-
-        void DamageTaken(Unit*, uint32& damage, DamageEffectType, SpellSchoolMask) override
-        {
-            if (damage >= me->GetHealth() || me->GetHealth() < 150000)
-            {
-                damage = 0;
-                me->SetReactState(REACT_PASSIVE);
-                if (!me->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
-                {
-                    if (pInstance)
-                    {
-                        pInstance->SetData(TYPE_HODIR, DONE);
-                        me->CastSpell(me, 64899, true); // credit
-                        pInstance->DoRemoveAurasDueToSpellOnPlayers(SPELL_BITING_COLD_PLAYER_AURA);
-                    }
-
-                    me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
-                    me->SetFaction(FACTION_FRIENDLY);
-                    me->GetMotionMaster()->Clear();
-                    me->AttackStop();
-                    me->CombatStop();
-                    me->InterruptNonMeleeSpells(true);
-                    me->RemoveAllAuras();
-
-                    events.Reset();
-                    summons.DespawnAll();
-
-                    if (GameObject* d = me->FindNearestGameObject(GO_HODIR_FROZEN_DOOR, 250.0f))
-                    {
-                        if (d->GetGoState() != GO_STATE_ACTIVE )
-                        {
-                            d->SetLootState(GO_READY);
-                            d->UseDoorOrButton(0, false);
-                        }
-                    }
-                    if (GameObject* d = me->FindNearestGameObject(GO_HODIR_DOOR, 250.0f))
-                    {
-                        if (d->GetGoState() != GO_STATE_ACTIVE )
-                        {
-                            d->SetLootState(GO_READY);
-                            d->UseDoorOrButton(0, false);
-                        }
-                    }
-
-                    if (GameObject* go = me->FindNearestGameObject(GO_HODIR_FRONTDOOR, 300.0f))
-                    {
-                        go->SetGoState(GO_STATE_ACTIVE);
-                    }
-
-                    Talk(TEXT_DEATH);
-                    scheduler.Schedule(14s, [this](TaskContext /*context*/)
-                    {
-                        DoCastSelf(SPELL_TELEPORT);
-                    });
-                }
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            scheduler.Update(diff);
-            if (me->GetPositionY() <= ENTRANCE_DOOR.GetPositionY() || me->GetPositionY() >= EXIT_DOOR.GetPositionY())
-            {
-                boss_hodirAI::EnterEvadeMode();
-                return;
-            }
-
-            if (!UpdateVictim())
-            {
-                if (me->IsInCombat())
-                {
-                    Map::PlayerList const& pl = me->GetMap()->GetPlayers();
-                    for (Map::PlayerList::const_iterator itr = pl.begin(); itr != pl.end(); ++itr)
-                        itr->GetSource()->CastSpell(itr->GetSource(), SPELL_FLASH_FREEZE_INSTAKILL, true);
-                    EnterEvadeMode();
-                }
-                return;
-            }
-
-            events.Update(diff);
-
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_BERSERK:
-                    {
-                        berserk = true;
-                        me->CastSpell(me, SPELL_BERSERK, true);
-                        Talk(TEXT_BERSERK);
-                    }
-                    break;
                 case EVENT_HARD_MODE_MISSED:
+                    Talk(TEXT_HM_MISS);
+                    bAchievCacheRare = false;
+                    if (instance)
                     {
-                        Talk(TEXT_HM_MISS);
-                        bAchievCacheRare = false;
-                        if (pInstance)
-                        {
-                            if (GameObject* go = pInstance->instance->GetGameObject(pInstance->GetGuidData(GO_HODIR_CHEST_HARD)))
-                            {
-                                me->CastSpell(go, SPELL_SHATTER_CHEST, false);
-                            }
-                        }
+                        if (GameObject* go = GetHardmodeChest())
+                            me->CastSpell(go, SPELL_SHATTER_CHEST, false);
                     }
-                    break;
-                case EVENT_DESPAWN_CHEST:
-                    if (pInstance && pInstance->GetData(TYPE_HODIR) != DONE)
-                        pInstance->SetData(TYPE_HODIR_HM_FAIL, 0);
-                    break;
-                case EVENT_FLASH_FREEZE:
-                    {
-                        std::list<Unit*> targets;
-                        Map::PlayerList const& pl = me->GetMap()->GetPlayers();
-                        for (Map::PlayerList::const_iterator itr = pl.begin(); itr != pl.end(); ++itr)
-                            targets.push_back(itr->GetSource());
-                        targets.remove_if(Acore::ObjectTypeIdCheck(TYPEID_PLAYER, false));
-                        targets.remove_if(Acore::UnitAuraCheck(true, SPELL_FLASH_FREEZE_TRAPPED_PLAYER));
-                        Acore::Containers::RandomResize(targets, (RAID_MODE(2,3)));
-                        for (std::list<Unit*>::const_iterator itr = targets.begin(); itr != targets.end(); ++itr)
-                        {
-                            float prevZ = (*itr)->GetPositionZ();
-                            (*itr)->m_positionZ = 432.7f;
-                            (*itr)->CastSpell((*itr), SPELL_ICICLE_VISUAL_PACKED, true);
-                            (*itr)->m_positionZ = prevZ;
-                        }
-
-                        me->CastSpell((Unit*)nullptr, SPELL_FLASH_FREEZE_CAST, false);
-                        me->PlayDirectSound(SOUND_HODIR_FLASH_FREEZE, 0);
-                        Talk(TEXT_FLASH_FREEZE);
-                        Talk(TEXT_EMOTE_FREEZE);
-                        SmallIcicles(false);
-                        events.ScheduleEvent(EVENT_FLASH_FREEZE, 48s, 49s);
-                        events.ScheduleEvent(EVENT_SMALL_ICICLES_ENABLE, Is25ManRaid() ? 12s : 24s);
-                        events.ScheduleEvent(EVENT_FROZEN_BLOWS, 15s);
-                        events.RescheduleEvent(EVENT_FREEZE, 17s, 20s);
-                    }
-                    break;
-                case EVENT_SMALL_ICICLES_ENABLE:
-                    {
-                        SmallIcicles(true);
-                    }
-                    break;
-                case EVENT_FROZEN_BLOWS:
-                    {
-                        Talk(TEXT_EMOTE_BLOW);
-                        Talk(TEXT_STALACTITE);
-                        me->CastSpell(me, Is25ManRaid()? SPELL_FROZEN_BLOWS_25 : SPELL_FROZEN_BLOWS_10, true);
-                    }
-                    break;
-                case EVENT_FREEZE:
-                    if (Player* plr = SelectTargetFromPlayerList(50.0f, SPELL_FLASH_FREEZE_TRAPPED_PLAYER))
-                    {
-                        me->CastSpell(plr, SPELL_FREEZE, false);
-                    }
-                    else if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 50.0f, true))
-                    {
-                        me->CastSpell(target, SPELL_FREEZE, false);
-                    }
-                    events.RescheduleEvent(EVENT_FREEZE, 17s, 20s);
                     break;
             }
-
-            DoMeleeAttackIfReady();
         }
+    }
 
-        void SpellHit(Unit* /*caster*/, SpellInfo const* spellInfo) override
+    void SmallIcicles(bool enable)
+    {
+        if (enable)
+            me->CastSpell(me, SPELL_ICICLE_BOSS_AURA, true);
+        else
+            me->RemoveAura(SPELL_ICICLE_BOSS_AURA);
+    }
+
+    void SpellHitTarget(Unit* target, SpellInfo const* spell) override
+    {
+        switch (spell->Id)
         {
-            if (spellInfo->Id == SPELL_TELEPORT)
-            {
-                me->DespawnOrUnsummon();
-                pInstance->SetData(EVENT_KEEPER_TELEPORTED, DONE);
-            }
-        }
-
-        Creature* GetHelper(uint8 index)
-        {
-            return Helpers[index] ? ObjectAccessor::GetCreature(*me, Helpers[index]) : nullptr;
-        }
-
-        void SpawnHelpers()
-        {
-            char faction = 'A';
-            if (hhd[0][0].id)
-            {
-                Map::PlayerList const& cl = me->GetMap()->GetPlayers();
-                for (Map::PlayerList::const_iterator itr = cl.begin(); itr != cl.end(); ++itr)
-                    if (!itr->GetSource()->IsGameMaster())
-                    {
-                        faction = (itr->GetSource()->GetTeamId() == TEAM_ALLIANCE ? 'A' : 'H');
-                        break;
-                    }
-            }
-
-            uint8 cnt = 0;
-            if (faction)
-                for( uint8 k = 0; k < 4; ++k )
+            case SPELL_ICICLE_TBBA:
+                me->CastSpell(target, SPELL_ICICLE_VISUAL_UNPACKED, true);
+                break;
+            case SPELL_FLASH_FREEZE_VISUAL:
                 {
-                    if ((faction == 'A' && ( k > 1 || (k == 1 && RAID_MODE(1, 0)))) ||
-                            (faction == 'H' && ( k < 2 || (k == 3 && RAID_MODE(1, 0)))))
+                    std::list<Creature*> fires;
+                    me->GetCreaturesWithEntryInRange(fires, 200.0f, NPC_TOASTY_FIRE);
+                    for (std::list<Creature*>::iterator itr = fires.begin(); itr != fires.end(); ++itr)
+                        (*itr)->AI()->DoAction(1); // remove it
+                }
+                break;
+        }
+    }
+
+    void DamageTaken(Unit*, uint32& damage, DamageEffectType, SpellSchoolMask) override
+    {
+        if (damage >= me->GetHealth() || me->GetHealth() < 150000)
+        {
+            damage = 0;
+            me->SetReactState(REACT_PASSIVE);
+            if (!me->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
+            {
+                if (instance)
+                {
+                    instance->SetBossState(BOSS_HODIR, DONE);
+                    me->CastSpell(me, 64899, true); // credit
+                    instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_BITING_COLD_PLAYER_AURA);
+                    instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_FLASH_FREEZE_CAST);
+                }
+
+                me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+                me->SetFaction(FACTION_FRIENDLY);
+                me->GetMotionMaster()->Clear();
+                me->AttackStop();
+                me->CombatStop();
+                me->InterruptNonMeleeSpells(true);
+                me->RemoveAllAuras();
+
+                events.Reset();
+
+                // Helpers stay for their outro; despawn everything else Hodir summoned.
+                summons.DespawnMatching([this](ObjectGuid guid)
+                {
+                    return std::ranges::none_of(Helpers, [guid](ObjectGuid helper) { return guid == helper; });
+                });
+
+                // Start victory emote sequence on surviving helpers
+                DoHelperVictoryEmotes();
+
+                Talk(TEXT_DEATH);
+                scheduler.Schedule(14s, [this](TaskContext /*context*/)
+                {
+                    DoCastSelf(SPELL_TELEPORT);
+                });
+            }
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        scheduler.Update(diff);
+        if (me->GetPositionY() <= ENTRANCE_DOOR.GetPositionY() || me->GetPositionY() >= EXIT_DOOR.GetPositionY())
+        {
+            boss_hodir::EnterEvadeMode();
+            return;
+        }
+
+        if (!UpdateVictim())
+        {
+            if (me->IsInCombat())
+                EnterEvadeMode();
+            return;
+        }
+
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
+        {
+            case 0:
+                break;
+            case EVENT_BERSERK:
+                {
+                    berserk = true;
+                    me->CastSpell(me, SPELL_BERSERK, true);
+                    Talk(TEXT_BERSERK);
+                }
+                break;
+            case EVENT_FLASH_FREEZE:
+                {
+                    DoCastSelf(RAID_MODE(SPELL_ICICLE_FORCE_CAST, SPELL_ICICLE_FORCE_CAST_H), true);
+                    me->CastSpell((Unit*)nullptr, SPELL_FLASH_FREEZE_CAST, false);
+                    me->PlayDirectSound(SOUND_HODIR_FLASH_FREEZE, 0);
+                    Talk(TEXT_FLASH_FREEZE);
+                    Talk(TEXT_EMOTE_FREEZE);
+                    SmallIcicles(false);
+                    events.ScheduleEvent(EVENT_FLASH_FREEZE, 48s, 49s);
+                    events.ScheduleEvent(EVENT_SMALL_ICICLES_ENABLE, Is25ManRaid() ? 12s : 24s);
+                    events.ScheduleEvent(EVENT_FROZEN_BLOWS, 15s);
+                    events.RescheduleEvent(EVENT_FREEZE, 17s, 20s);
+                }
+                break;
+            case EVENT_SMALL_ICICLES_ENABLE:
+                {
+                    SmallIcicles(true);
+                }
+                break;
+            case EVENT_FROZEN_BLOWS:
+                {
+                    Talk(TEXT_EMOTE_BLOW);
+                    Talk(TEXT_STALACTITE);
+                    me->CastSpell(me, SPELL_FROZEN_BLOWS, true);
+                }
+                break;
+            case EVENT_FREEZE:
+                if (Player* plr = SelectTargetFromPlayerList(50.0f, SPELL_FLASH_FREEZE_TRAPPED_PLAYER))
+                {
+                    me->CastSpell(plr, SPELL_FREEZE, false);
+                }
+                else if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 50.0f, true))
+                {
+                    me->CastSpell(target, SPELL_FREEZE, false);
+                }
+                events.RescheduleEvent(EVENT_FREEZE, 17s, 20s);
+                break;
+        }
+
+        DoMeleeAttackIfReady();
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->Id == SPELL_TELEPORT)
+        {
+            me->DespawnOrUnsummon();
+            instance->SetData(DATA_KEEPER_TELEPORTED, DONE);
+        }
+    }
+
+    Creature* GetHelper(uint8 index)
+    {
+        return Helpers[index] ? ObjectAccessor::GetCreature(*me, Helpers[index]) : nullptr;
+    }
+
+    void SpawnHelpers()
+    {
+        char faction = 'A';
+        if (hhd[0][0].id)
+        {
+            Map::PlayerList const& cl = me->GetMap()->GetPlayers();
+            for (Map::PlayerList::const_iterator itr = cl.begin(); itr != cl.end(); ++itr)
+                if (!itr->GetSource()->IsGameMaster())
+                {
+                    faction = (itr->GetSource()->GetTeamId() == TEAM_ALLIANCE ? 'A' : 'H');
+                    break;
+                }
+        }
+
+        uint8 cnt = 0;
+        if (faction)
+            for( uint8 k = 0; k < 4; ++k )
+            {
+                if ((faction == 'A' && ( k > 1 || (k == 1 && RAID_MODE(1, 0)))) ||
+                        (faction == 'H' && ( k < 2 || (k == 3 && RAID_MODE(1, 0)))))
+                    continue;
+
+                for( uint8 i = 0; i < 4; ++i )
+                {
+                    if (!hhd[k][i].id)
                         continue;
 
-                    for( uint8 i = 0; i < 4; ++i )
+                    if (Creature* h_p = me->SummonCreature(hhd[k][i].id, hhd[k][i].pos))
                     {
-                        if (!hhd[k][i].id)
-                            continue;
+                        h_p->SetFaction(1665);
+                        if (cnt < 8)
+                            Helpers[cnt++] = h_p->GetGUID();
 
-                        if (Creature* h_p = me->SummonCreature(hhd[k][i].id, hhd[k][i].x, hhd[k][i].y, 432.69f, M_PI / 2))
+                        if (Creature* c = h_p->SummonCreature(NPC_FLASH_FREEZE_NPC, h_p->GetPositionX(), h_p->GetPositionY(), h_p->GetPositionZ(), 0.0f, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 2000))
                         {
-                            h_p->SetFaction(1665);
-                            if (cnt < 8)
-                                Helpers[cnt++] = h_p->GetGUID();
-
-                            if (Creature* c = h_p->SummonCreature(NPC_FLASH_FREEZE_NPC, h_p->GetPositionX(), h_p->GetPositionY(), h_p->GetPositionZ(), 0.0f, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 2000))
-                            {
-                                c->CastSpell(h_p, SPELL_FLASH_FREEZE_TRAPPED_NPC, true);
-                                JustSummoned(c);
-                            }
+                            c->CastSpell(h_p, SPELL_FLASH_FREEZE_TRAPPED_NPC, true);
+                            JustSummoned(c);
                         }
                     }
                 }
-        }
+            }
+    }
 
-        void KilledUnit(Unit* who) override
+    void DoHelperVictoryEmotes()
+    {
+        for (uint8 i = 0; i < 8; ++i)
         {
-            if (who->IsPlayer())
-                Talk(TEXT_SLAY);
+            Creature* helper = GetHelper(i);
+            if (!helper)
+                continue;
+
+            if (!helper->IsAlive())
+            {
+                helper->DespawnOrUnsummon();
+                continue;
+            }
+
+            // Thaw if still frozen
+            if (helper->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
+            {
+                helper->RemoveAura(SPELL_FLASH_FREEZE_TRAPPED_NPC);
+                if (Creature* iceBlock = helper->FindNearestCreature(NPC_FLASH_FREEZE_NPC, 5.0f))
+                    iceBlock->DespawnOrUnsummon();
+            }
+
+            // Keep other NPCs from tagging the helper during the outro
+            helper->SetUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
+
+            // Stop combat behavior and start victory emote chain
+            helper->AI()->DoAction(ACTION_VICTORY_EMOTE);
+
+            // First cheer
+            helper->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
         }
+    }
 
-        void JustSummoned(Creature* s) override
-        {
-            summons.Summon(s);
-        }
+    void KilledUnit(Unit* who) override
+    {
+        if (who->IsPlayer())
+            Talk(TEXT_SLAY);
+    }
 
-        void SummonedCreatureDespawn(Creature* s) override
-        {
-            summons.Despawn(s);
-        }
+    bool CanAIAttack(Unit const* t) const override
+    {
+        if (t->IsPlayer())
+            return !t->HasAura(SPELL_FLASH_FREEZE_TRAPPED_PLAYER);
+        else if (t->IsCreature())
+            return !t->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC);
 
-        bool CanAIAttack(Unit const* t) const override
-        {
-            if (t->IsPlayer())
-                return !t->HasAura(SPELL_FLASH_FREEZE_TRAPPED_PLAYER);
-            else if (t->IsCreature())
-                return !t->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC);
+        return true;
+    }
 
-            return true;
-        }
-
-        void SetData(uint32 id, uint32 value) override
-        {
-            if (value)
-                switch (id)
-                {
-                    case 1:
-                        bAchievCheese = false;
-                        break;
-                    case 2:
-                        bAchievGettingCold = false;
-                        break;
-                    case 4:
-                        bAchievCoolestFriends = false;
-                        break;
-                }
-        }
-
-        uint32 GetData(uint32 id) const override
-        {
+    void SetData(uint32 id, uint32 value) override
+    {
+        if (value)
             switch (id)
             {
                 case 1:
-                    return (bAchievCheese ? 1 : 0);
+                    bAchievCheese = false;
+                    break;
                 case 2:
-                    return (bAchievGettingCold ? 1 : 0);
-                case 3:
-                    return (bAchievCacheRare ? 1 : 0);
+                    bAchievGettingCold = false;
+                    break;
                 case 4:
-                    return (bAchievCoolestFriends ? 1 : 0);
+                    bAchievCoolestFriends = false;
+                    break;
             }
-            return 0;
-        }
-
-        void MoveInLineOfSight(Unit*  /*who*/) override {}
-    };
-};
-
-class npc_ulduar_icicle : public CreatureScript
-{
-public:
-    npc_ulduar_icicle() : CreatureScript("npc_ulduar_icicle") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_icicleAI>(pCreature);
     }
 
-    struct npc_ulduar_icicleAI : public NullCreatureAI
+    uint32 GetData(uint32 id) const override
     {
-        npc_ulduar_icicleAI(Creature* pCreature) : NullCreatureAI(pCreature)
+        switch (id)
         {
-            timer1 = 2000;
-            timer2 = 5000;
+            case 1:
+                return (bAchievCheese ? 1 : 0);
+            case 2:
+                return (bAchievGettingCold ? 1 : 0);
+            case 3:
+                return (bAchievCacheRare ? 1 : 0);
+            case 4:
+                return (bAchievCoolestFriends ? 1 : 0);
         }
-
-        uint16 timer1;
-        uint16 timer2;
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (timer1 <= diff)
-            {
-                me->CastSpell(me, (me->GetEntry() == 33169 ? SPELL_ICICLE_FALL_EFFECT_UNPACKED : SPELL_ICICLE_FALL_EFFECT_PACKED), true);
-                me->CastSpell(me, SPELL_ICICLE_VISUAL_FALLING, false);
-                timer1 = 60000;
-            }
-            else
-                timer1 -= diff;
-
-            if (timer2 <= diff)
-            {
-                me->SetDisplayId(11686);
-                timer2 = 60000;
-            }
-            else
-                timer2 -= diff;
-        }
-    };
-};
-
-class npc_ulduar_flash_freeze : public CreatureScript
-{
-public:
-    npc_ulduar_flash_freeze() : CreatureScript("npc_ulduar_flash_freeze") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_flash_freezeAI>(pCreature);
+        return 0;
     }
 
-    struct npc_ulduar_flash_freezeAI : public NullCreatureAI
+    void MoveInLineOfSight(Unit*  /*who*/) override {}
+};
+
+struct npc_ulduar_icicle : public NullCreatureAI
+{
+    npc_ulduar_icicle(Creature* creature) : NullCreatureAI(creature)
     {
-        npc_ulduar_flash_freezeAI(Creature* pCreature) : NullCreatureAI(pCreature)
+        timer1 = 2000;
+        timer2 = 5000;
+    }
+
+    uint16 timer1;
+    uint16 timer2;
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (timer1 <= diff)
+        {
+            me->CastSpell(me, (me->GetEntry() == 33169 ? SPELL_ICICLE_FALL_EFFECT_UNPACKED : SPELL_ICICLE_FALL_EFFECT_PACKED), true);
+            me->CastSpell(me, SPELL_ICICLE_VISUAL_FALLING, false);
+            timer1 = 60000;
+        }
+        else
+            timer1 -= diff;
+
+        if (timer2 <= diff)
+        {
+            me->SetDisplayId(11686);
+            timer2 = 60000;
+        }
+        else
+            timer2 -= diff;
+    }
+};
+
+struct npc_ulduar_flash_freeze : public NullCreatureAI
+{
+    npc_ulduar_flash_freeze(Creature* creature) : NullCreatureAI(creature)
+    {
+        timer = 2500;
+        _instance = me->GetInstanceScript();
+    }
+
+    InstanceScript* _instance;
+    uint16 timer;
+
+    void DamageTaken(Unit* doneBy, uint32& /*damage*/, DamageEffectType, SpellSchoolMask) override
+    {
+        if (_instance && doneBy)
+            if (_instance->GetBossState(BOSS_HODIR) == NOT_STARTED)
+                if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                    hodir->AI()->AttackStart(doneBy);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (timer <= diff)
         {
             timer = 2500;
-            pInstance = me->GetInstanceScript();
-        }
-
-        InstanceScript* pInstance;
-        uint16 timer;
-
-        void DamageTaken(Unit* doneBy, uint32& /*damage*/, DamageEffectType, SpellSchoolMask) override
-        {
-            if (pInstance && doneBy)
-                if (pInstance->GetData(TYPE_HODIR) == NOT_STARTED)
-                    if (Creature* hodir = ObjectAccessor::GetCreature(*me, pInstance->GetGuidData(TYPE_HODIR)))
-                        hodir->AI()->AttackStart(doneBy);
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (timer <= diff)
+            if (me->IsSummon())
             {
-                timer = 2500;
-                if (me->IsSummon())
+                if (Unit* s = me->ToTempSummon()->GetSummonerUnit())
                 {
-                    if (Unit* s = me->ToTempSummon()->GetSummonerUnit())
-                    {
-                        if ((s->IsPlayer() && !s->HasAura(SPELL_FLASH_FREEZE_TRAPPED_PLAYER)) || (s->IsCreature() && !s->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC)))
-                            me->DespawnOrUnsummon(2000);
-                        else if (s->IsPlayer())
-                            if (InstanceScript* instanceScript = me->GetInstanceScript())
-                                if (instanceScript->GetData(TYPE_HODIR) == NOT_STARTED)
+                    if ((s->IsPlayer() && !s->HasAura(SPELL_FLASH_FREEZE_TRAPPED_PLAYER)) || (s->IsCreature() && !s->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC)))
+                        me->DespawnOrUnsummon(2s);
+                    else if (s->IsPlayer())
+                        if (InstanceScript* instanceScript = me->GetInstanceScript())
+                            if (instanceScript->GetBossState(BOSS_HODIR) == NOT_STARTED)
+                            {
+                                s->CastSpell(s, SPELL_FLASH_FREEZE_INSTAKILL, true);
+                                me->DespawnOrUnsummon(2s);
+                            }
+                }
+                else
+                {
+                    me->DespawnOrUnsummon(2s);
+                }
+            }
+        }
+        else
+            timer -= diff;
+    }
+};
+
+struct npc_ulduar_toasty_fire : public NullCreatureAI
+{
+    npc_ulduar_toasty_fire(Creature* creature) : NullCreatureAI(creature)
+    {
+        me->CastSpell(me, SPELL_MAGE_TOASTY_FIRE_AURA, true);
+    }
+
+    void DoAction(int32 a) override
+    {
+        if (a == 1)
+        {
+            if (GameObject* fire = me->FindNearestGameObject(194300, 1.0f))
+            {
+                fire->SetOwnerGUID(ObjectGuid::Empty);
+                fire->Delete();
+            }
+            me->DespawnOrUnsummon(); // this will remove DynObjects
+        }
+    }
+};
+
+struct npc_ulduar_hodir_priest : public ScriptedAI
+{
+    npc_ulduar_hodir_priest(Creature* creature) : ScriptedAI(creature)
+    {
+        _instance = me->GetInstanceScript();
+        events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    EventMap events;
+    InstanceScript* _instance;
+
+    void AttackStart(Unit* who) override
+    {
+        AttackStartCaster(who, 17.0f);
+    }
+
+    void ScheduleAbilities()
+    {
+        events.ScheduleEvent(EVENT_PRIEST_DISPELL_MAGIC, 7s);
+        events.ScheduleEvent(EVENT_PRIEST_GREAT_HEAL, 6s, 7s);
+        events.ScheduleEvent(EVENT_PRIEST_SMITE, 2100ms);
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
+        {
+            events.Reset();
+            events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 1s);
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
+        {
+            case 0:
+                break;
+            case EVENT_TRY_FREE_HELPER:
+                {
+                    if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
+                        if (_instance)
+                            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
                                 {
-                                    s->CastSpell(s, SPELL_FLASH_FREEZE_INSTAKILL, true);
-                                    me->DespawnOrUnsummon(2000);
+                                    AttackStart(hodir);
+                                    ScheduleAbilities();
+                                    break;
                                 }
-                    }
-                    else
-                    {
-                        me->DespawnOrUnsummon(2000);
-                    }
+                    events.Repeat(1s);
                 }
-            }
-            else
-                timer -= diff;
+                break;
+            case EVENT_PRIEST_DISPELL_MAGIC:
+                me->CastCustomSpell(SPELL_PRIEST_DISPELL_MAGIC, SPELLVALUE_MAX_TARGETS, 1, (Unit*)nullptr, false);
+                events.Repeat(7s);
+                break;
+            case EVENT_PRIEST_GREAT_HEAL:
+                me->CastSpell(me, SPELL_PRIEST_GREAT_HEAL, false);
+                events.Repeat(6s, 7s);
+                break;
+            case EVENT_PRIEST_SMITE:
+                if (Unit* victim = me->GetVictim())
+                    me->CastSpell(victim, SPELL_PRIEST_SMITE, false);
+                events.Repeat(2100ms);
+                break;
+            case EVENT_VICTORY_CHEER_2:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_CHEER_3, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_CHEER_3:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_DANCE, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_DANCE:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_DANCE);
+                events.ScheduleEvent(EVENT_VICTORY_DESPAWN, 15s, 60s);
+                break;
+            case EVENT_VICTORY_DESPAWN:
+                me->DespawnOrUnsummon();
+                break;
         }
-    };
-};
-
-class npc_ulduar_toasty_fire : public CreatureScript
-{
-public:
-    npc_ulduar_toasty_fire() : CreatureScript("npc_ulduar_toasty_fire") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_toasty_fireAI>(pCreature);
     }
 
-    struct npc_ulduar_toasty_fireAI : public NullCreatureAI
+    void DoAction(int32 action) override
     {
-        npc_ulduar_toasty_fireAI(Creature* pCreature) : NullCreatureAI(pCreature)
+        if (action == ACTION_VICTORY_EMOTE)
         {
-            me->CastSpell(me, SPELL_MAGE_TOASTY_FIRE_AURA, true);
-        }
+            events.Reset();
+            me->AttackStop();
+            me->CombatStop(true);
+            me->GetMotionMaster()->Clear();
 
-        void DoAction(int32 a) override
+            events.ScheduleEvent(EVENT_VICTORY_CHEER_2, 3s, 6500ms);
+        }
+    }
+
+    void MoveInLineOfSight(Unit*  /*who*/) override {}
+
+    void EnterEvadeMode(EvadeReason /*why*/) override {}
+    bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (_instance)
+            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                hodir->AI()->SetData(4, 1);
+    }
+};
+
+struct npc_ulduar_hodir_druid : public ScriptedAI
+{
+    npc_ulduar_hodir_druid(Creature* creature) : ScriptedAI(creature)
+    {
+        _instance = me->GetInstanceScript();
+        events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    EventMap events;
+    InstanceScript* _instance;
+
+    void AttackStart(Unit* who) override
+    {
+        AttackStartCaster(who, 22.0f);
+    }
+
+    void ScheduleAbilities()
+    {
+        events.ScheduleEvent(EVENT_DRUID_WRATH, 1600ms);
+        events.ScheduleEvent(EVENT_DRUID_STARLIGHT, 10s);
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
         {
-            if (a == 1)
-            {
-                if (GameObject* fire = me->FindNearestGameObject(194300, 1.0f))
+            events.Reset();
+            events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 1s);
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
+        {
+            case 0:
+                break;
+            case EVENT_TRY_FREE_HELPER:
                 {
-                    fire->SetOwnerGUID(ObjectGuid::Empty);
-                    fire->Delete();
+                    if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
+                        if (_instance)
+                            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                                {
+                                    AttackStart(hodir);
+                                    ScheduleAbilities();
+                                    break;
+                                }
+                    events.Repeat(1s);
                 }
-                me->DespawnOrUnsummon(); // this will remove DynObjects
-            }
-        }
-
-        void SpellHit(Unit*  /*caster*/, SpellInfo const* spell) override
-        {
-            switch (spell->Id)
-            {
-                case SPELL_ICE_SHARDS_SMALL:
-                case SPELL_ICE_SHARDS_BIG:
-                    DoAction(1);
+                break;
+            case EVENT_DRUID_WRATH:
+                if (Unit* victim = me->GetVictim())
+                    me->CastSpell(victim, SPELL_DRUID_WRATH, false);
+                events.Repeat(1600ms);
+                break;
+            case EVENT_DRUID_STARLIGHT:
+                if (me->GetPositionZ() < 433.0f) // ensure npc is on the ground
+                {
+                    me->CastSpell(me, SPELL_DRUID_STARLIGHT_AREA_AURA, false);
+                    events.Repeat(15s);
                     break;
-            }
+                }
+                events.Repeat(3s);
+                break;
+            case EVENT_VICTORY_CHEER_2:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_CHEER_3, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_CHEER_3:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_DANCE, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_DANCE:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_DANCE);
+                events.ScheduleEvent(EVENT_VICTORY_DESPAWN, 15s, 60s);
+                break;
+            case EVENT_VICTORY_DESPAWN:
+                me->DespawnOrUnsummon();
+                break;
         }
-    };
-};
-
-class npc_ulduar_hodir_priest : public CreatureScript
-{
-public:
-    npc_ulduar_hodir_priest() : CreatureScript("npc_ulduar_hodir_priest") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_hodir_priestAI>(pCreature);
     }
 
-    struct npc_ulduar_hodir_priestAI : public ScriptedAI
+    void DoAction(int32 action) override
     {
-        npc_ulduar_hodir_priestAI(Creature* pCreature) : ScriptedAI(pCreature)
+        if (action == ACTION_VICTORY_EMOTE)
         {
-            pInstance = me->GetInstanceScript();
             events.Reset();
-            me->SetReactState(REACT_PASSIVE);
+            me->AttackStop();
+            me->CombatStop(true);
+            me->GetMotionMaster()->Clear();
+
+            events.ScheduleEvent(EVENT_VICTORY_CHEER_2, 3s, 6500ms);
         }
-
-        EventMap events;
-        InstanceScript* pInstance;
-
-        void AttackStart(Unit* who) override
-        {
-            AttackStartCaster(who, 17.0f);
-        }
-
-        void ScheduleAbilities()
-        {
-            events.ScheduleEvent(EVENT_PRIEST_DISPELL_MAGIC, 7s);
-            events.ScheduleEvent(EVENT_PRIEST_GREAT_HEAL, 6s, 7s);
-            events.ScheduleEvent(EVENT_PRIEST_SMITE, 2100ms);
-        }
-
-        void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
-        {
-            if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
-            {
-                events.Reset();
-                events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 2s);
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_TRY_FREE_HELPER:
-                    {
-                        if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
-                            if (pInstance)
-                                if (ObjectGuid g = pInstance->GetGuidData(TYPE_HODIR))
-                                    if (Creature* hodir = ObjectAccessor::GetCreature(*me, g))
-                                    {
-                                        AttackStart(hodir);
-                                        ScheduleAbilities();
-                                        break;
-                                    }
-                        events.Repeat(2s);
-                    }
-                    break;
-                case EVENT_PRIEST_DISPELL_MAGIC:
-                    me->CastCustomSpell(SPELL_PRIEST_DISPELL_MAGIC, SPELLVALUE_MAX_TARGETS, 1, (Unit*)nullptr, false);
-                    events.Repeat(7s);
-                    break;
-                case EVENT_PRIEST_GREAT_HEAL:
-                    me->CastSpell(me, SPELL_PRIEST_GREAT_HEAL, false);
-                    events.Repeat(6s, 7s);
-                    break;
-                case EVENT_PRIEST_SMITE:
-                    if (Unit* victim = me->GetVictim())
-                        me->CastSpell(victim, SPELL_PRIEST_SMITE, false);
-                    events.Repeat(2100ms);
-                    break;
-            }
-        }
-
-        void MoveInLineOfSight(Unit*  /*who*/) override {}
-
-        void EnterEvadeMode(EvadeReason /*why*/) override {}
-        bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-            if (pInstance)
-                if (Creature* hodir = pInstance->instance->GetCreature(pInstance->GetGuidData(TYPE_HODIR)))
-                    hodir->AI()->SetData(4, 1);
-        }
-    };
-};
-
-class npc_ulduar_hodir_druid : public CreatureScript
-{
-public:
-    npc_ulduar_hodir_druid() : CreatureScript("npc_ulduar_hodir_druid") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_hodir_druidAI>(pCreature);
     }
 
-    struct npc_ulduar_hodir_druidAI : public ScriptedAI
+    void MoveInLineOfSight(Unit*  /*who*/) override {}
+
+    void EnterEvadeMode(EvadeReason /*why*/) override {}
+    bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
+
+    void JustDied(Unit* /*killer*/) override
     {
-        npc_ulduar_hodir_druidAI(Creature* pCreature) : ScriptedAI(pCreature)
-        {
-            pInstance = me->GetInstanceScript();
-            events.Reset();
-            me->SetReactState(REACT_PASSIVE);
-        }
-
-        EventMap events;
-        InstanceScript* pInstance;
-
-        void AttackStart(Unit* who) override
-        {
-            AttackStartCaster(who, 22.0f);
-        }
-
-        void ScheduleAbilities()
-        {
-            events.ScheduleEvent(EVENT_DRUID_WRATH, 1600ms);
-            events.ScheduleEvent(EVENT_DRUID_STARLIGHT, 10s);
-        }
-
-        void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
-        {
-            if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
-            {
-                events.Reset();
-                events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 2s);
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_TRY_FREE_HELPER:
-                    {
-                        if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
-                            if (pInstance)
-                                if (ObjectGuid g = pInstance->GetGuidData(TYPE_HODIR))
-                                    if (Creature* hodir = ObjectAccessor::GetCreature(*me, g))
-                                    {
-                                        AttackStart(hodir);
-                                        ScheduleAbilities();
-                                        break;
-                                    }
-                        events.Repeat(2s);
-                    }
-                    break;
-                case EVENT_DRUID_WRATH:
-                    if (Unit* victim = me->GetVictim())
-                        me->CastSpell(victim, SPELL_DRUID_WRATH, false);
-                    events.Repeat(1600ms);
-                    break;
-                case EVENT_DRUID_STARLIGHT:
-                    if (me->GetPositionZ() < 433.0f) // ensure npc is on the ground
-                    {
-                        me->CastSpell(me, SPELL_DRUID_STARLIGHT_AREA_AURA, false);
-                        events.Repeat(15s);
-                        break;
-                    }
-                    events.Repeat(3s);
-                    break;
-            }
-        }
-
-        void MoveInLineOfSight(Unit*  /*who*/) override {}
-
-        void EnterEvadeMode(EvadeReason /*why*/) override {}
-        bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-            if (pInstance)
-                if (Creature* hodir = pInstance->instance->GetCreature(pInstance->GetGuidData(TYPE_HODIR)))
-                    hodir->AI()->SetData(4, 1);
-        }
-    };
+        if (_instance)
+            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                hodir->AI()->SetData(4, 1);
+    }
 };
 
-class npc_ulduar_hodir_shaman : public CreatureScript
+struct npc_ulduar_hodir_shaman : public ScriptedAI
 {
-public:
-    npc_ulduar_hodir_shaman() : CreatureScript("npc_ulduar_hodir_shaman") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    npc_ulduar_hodir_shaman(Creature* creature) : ScriptedAI(creature)
     {
-        return GetUlduarAI<npc_ulduar_hodir_shamanAI>(pCreature);
+        _instance = me->GetInstanceScript();
+        events.Reset();
+        me->SetReactState(REACT_PASSIVE);
     }
 
-    struct npc_ulduar_hodir_shamanAI : public ScriptedAI
+    EventMap events;
+    InstanceScript* _instance;
+
+    void AttackStart(Unit* who) override
     {
-        npc_ulduar_hodir_shamanAI(Creature* pCreature) : ScriptedAI(pCreature)
+        AttackStartCaster(who, 25.0f);
+    }
+
+    void ScheduleAbilities()
+    {
+        events.ScheduleEvent(EVENT_SHAMAN_LAVA_BURST, 2600ms);
+        events.ScheduleEvent(EVENT_SHAMAN_STORM_CLOUD, 1s);
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
         {
-            pInstance = me->GetInstanceScript();
             events.Reset();
-            me->SetReactState(REACT_PASSIVE);
+            events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 1s);
         }
+    }
 
-        EventMap events;
-        InstanceScript* pInstance;
+    void SpellHitTarget(Unit* target, SpellInfo const* spell) override
+    {
+        uint32 spellid = sSpellMgr->GetSpellIdForDifficulty(SPELL_SHAMAN_STORM_CLOUD, me);
+        if (target && spell->Id == spellid)
+            if (Aura* a = target->GetAura(spellid, me->GetGUID()))
+                a->SetStackAmount(spell->StackAmount);
+    }
 
-        void AttackStart(Unit* who) override
+    void UpdateAI(uint32 diff) override
+    {
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
         {
-            AttackStartCaster(who, 25.0f);
-        }
-
-        void ScheduleAbilities()
-        {
-            events.ScheduleEvent(EVENT_SHAMAN_LAVA_BURST, 2600ms);
-            events.ScheduleEvent(EVENT_SHAMAN_STORM_CLOUD, 10s);
-        }
-
-        void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
-        {
-            if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
-            {
-                events.Reset();
-                events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 2s);
-            }
-        }
-
-        void SpellHitTarget(Unit* target, SpellInfo const* spell) override
-        {
-            if (target && spell->Id == SPELL_SHAMAN_STORM_CLOUD)
-                if (Aura* a = target->GetAura(SPELL_SHAMAN_STORM_CLOUD, me->GetGUID()))
-                    a->SetStackAmount(spell->StackAmount);
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_TRY_FREE_HELPER:
-                    {
-                        if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
-                            if (pInstance)
-                                if (ObjectGuid g = pInstance->GetGuidData(TYPE_HODIR))
-                                    if (Creature* hodir = ObjectAccessor::GetCreature(*me, g))
-                                    {
-                                        AttackStart(hodir);
-                                        ScheduleAbilities();
-                                        break;
-                                    }
-                        events.Repeat(2s);
-                    }
-                    break;
-                case EVENT_SHAMAN_LAVA_BURST:
-                    if (Unit* victim = me->GetVictim())
-                        me->CastSpell(victim, SPELL_SHAMAN_LAVA_BURST, false);
-                    events.Repeat(2600ms);
-                    break;
-                case EVENT_SHAMAN_STORM_CLOUD:
-                    if (Player* target = ScriptedAI::SelectTargetFromPlayerList(35.0f, SPELL_SHAMAN_STORM_CLOUD))
-                        me->CastSpell(target, SPELL_SHAMAN_STORM_CLOUD, false);
+            case 0:
+                break;
+            case EVENT_TRY_FREE_HELPER:
+                {
+                    if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
+                        if (_instance)
+                            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                                {
+                                    AttackStart(hodir);
+                                    ScheduleAbilities();
+                                    break;
+                                }
+                    events.Repeat(1s);
+                }
+                break;
+            case EVENT_SHAMAN_LAVA_BURST:
+                if (Unit* victim = me->GetVictim())
+                    me->CastSpell(victim, SPELL_SHAMAN_LAVA_BURST, false);
+                events.Repeat(2600ms);
+                break;
+            case EVENT_SHAMAN_STORM_CLOUD:
+                {
+                    uint32 spellid = sSpellMgr->GetSpellIdForDifficulty(SPELL_SHAMAN_STORM_CLOUD, me);
+                    if (Player* target = ScriptedAI::SelectTargetFromPlayerList(35.0f, spellid))
+                        me->CastSpell(target, spellid, false);
                     events.Repeat(30s);
                     break;
-            }
+                }
+            case EVENT_VICTORY_CHEER_2:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_CHEER_3, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_CHEER_3:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_DANCE, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_DANCE:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_DANCE);
+                events.ScheduleEvent(EVENT_VICTORY_DESPAWN, 15s, 60s);
+                break;
+            case EVENT_VICTORY_DESPAWN:
+                me->DespawnOrUnsummon();
+                break;
         }
-
-        void MoveInLineOfSight(Unit*  /*who*/) override {}
-
-        void EnterEvadeMode(EvadeReason /*why*/) override {}
-        bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-            if (pInstance)
-                if (Creature* hodir = pInstance->instance->GetCreature(pInstance->GetGuidData(TYPE_HODIR)))
-                    hodir->AI()->SetData(4, 1);
-        }
-    };
-};
-
-class npc_ulduar_hodir_mage : public CreatureScript
-{
-public:
-    npc_ulduar_hodir_mage() : CreatureScript("npc_ulduar_hodir_mage") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_ulduar_hodir_mageAI>(pCreature);
     }
 
-    struct npc_ulduar_hodir_mageAI : public ScriptedAI
+    void DoAction(int32 action) override
     {
-        npc_ulduar_hodir_mageAI(Creature* pCreature) : ScriptedAI(pCreature)
+        if (action == ACTION_VICTORY_EMOTE)
         {
-            pInstance = me->GetInstanceScript();
             events.Reset();
-            me->SetReactState(REACT_PASSIVE);
+            me->AttackStop();
+            me->CombatStop(true);
+            me->GetMotionMaster()->Clear();
+
+            events.ScheduleEvent(EVENT_VICTORY_CHEER_2, 3s, 6500ms);
         }
+    }
 
-        EventMap events;
-        InstanceScript* pInstance;
+    void MoveInLineOfSight(Unit*  /*who*/) override {}
 
-        void AttackStart(Unit* who) override
-        {
-            AttackStartCaster(who, 30.0f);
-        }
+    void EnterEvadeMode(EvadeReason /*why*/) override {}
+    bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
 
-        void ScheduleAbilities()
-        {
-            events.ScheduleEvent(EVENT_MAGE_FIREBALL, 3100ms);
-            events.ScheduleEvent(EVENT_MAGE_TOASTY_FIRE, 6s);
-            events.ScheduleEvent(EVENT_MAGE_MELT_ICE, 1s);
-        }
-
-        void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
-        {
-            if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
-            {
-                events.Reset();
-                events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 2s);
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_TRY_FREE_HELPER:
-                    {
-                        if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
-                            if (pInstance)
-                                if (ObjectGuid g = pInstance->GetGuidData(TYPE_HODIR))
-                                    if (Creature* hodir = ObjectAccessor::GetCreature(*me, g))
-                                    {
-                                        AttackStart(hodir);
-                                        ScheduleAbilities();
-                                        break;
-                                    }
-                        events.Repeat(2s);
-                    }
-                    break;
-                case EVENT_MAGE_FIREBALL:
-                    if (Unit* victim = me->GetVictim())
-                        me->CastSpell(victim, SPELL_MAGE_FIREBALL, false);
-                    events.Repeat(3100ms);
-                    break;
-                case EVENT_MAGE_TOASTY_FIRE:
-                    me->CastSpell(me, SPELL_MAGE_CONJURE_TOASTY_FIRE, false);
-                    events.Repeat(10s);
-                    break;
-                case EVENT_MAGE_MELT_ICE:
-                    {
-                        std::list<Creature*> FB;
-                        bool found = false;
-                        me->GetCreaturesWithEntryInRange(FB, 150.0f, NPC_FLASH_FREEZE_NPC);
-                        for( std::list<Creature*>::const_iterator itr = FB.begin(); itr != FB.end(); ++itr )
-                            if (!((*itr)->HasAura(SPELL_MAGE_MELT_ICE)))
-                            {
-                                me->CastSpell((*itr), SPELL_MAGE_MELT_ICE, false);
-                                found = true;
-                                break;
-                            }
-
-                        if (found)
-                        {
-                            events.DelayEvents(2s);
-                            events.Repeat(2s);
-                            break;
-                        }
-                        events.Repeat(5s);
-                    }
-                    break;
-            }
-        }
-
-        void MoveInLineOfSight(Unit*  /*who*/) override {}
-
-        void EnterEvadeMode(EvadeReason /*why*/) override {}
-        bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-            if (pInstance)
-                if (Creature* hodir = pInstance->instance->GetCreature(pInstance->GetGuidData(TYPE_HODIR)))
-                    hodir->AI()->SetData(4, 1);
-        }
-    };
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (_instance)
+            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                hodir->AI()->SetData(4, 1);
+    }
 };
 
-class spell_hodir_shatter_chest : public SpellScript
+struct npc_ulduar_hodir_mage : public ScriptedAI
 {
-    PrepareSpellScript(spell_hodir_shatter_chest);
-
-    void DestroyWinterCache(SpellEffIndex effIndex)
+    npc_ulduar_hodir_mage(Creature* creature) : ScriptedAI(creature)
     {
-        PreventHitDefaultEffect(effIndex);
+        _instance = me->GetInstanceScript();
+        events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+    }
 
-        if (Unit* hodir = GetCaster())
-            hodir->GetAI()->DoAction(EVENT_FAIL_HM);
+    EventMap events;
+    InstanceScript* _instance;
+
+    void AttackStart(Unit* who) override
+    {
+        AttackStartCaster(who, 30.0f);
+    }
+
+    void ScheduleAbilities()
+    {
+        events.ScheduleEvent(EVENT_MAGE_FIREBALL, 3100ms);
+        events.ScheduleEvent(EVENT_MAGE_TOASTY_FIRE, 6s);
+        events.ScheduleEvent(EVENT_MAGE_MELT_ICE, 1s);
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_FLASH_FREEZE_TRAPPED_NPC)
+        {
+            events.Reset();
+            events.ScheduleEvent(EVENT_TRY_FREE_HELPER, 1s);
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
+        {
+            case 0:
+                break;
+            case EVENT_TRY_FREE_HELPER:
+                {
+                    if (!me->HasAura(SPELL_FLASH_FREEZE_TRAPPED_NPC))
+                        if (_instance)
+                            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                                {
+                                    AttackStart(hodir);
+                                    ScheduleAbilities();
+                                    break;
+                                }
+                    events.Repeat(1s);
+                }
+                break;
+            case EVENT_MAGE_FIREBALL:
+                if (Unit* victim = me->GetVictim())
+                    me->CastSpell(victim, SPELL_MAGE_FIREBALL, false);
+                events.Repeat(3100ms);
+                break;
+            case EVENT_MAGE_TOASTY_FIRE:
+                me->CastSpell(me, SPELL_MAGE_CONJURE_TOASTY_FIRE, false);
+                events.Repeat(10s);
+                break;
+            case EVENT_MAGE_MELT_ICE:
+                {
+                    std::list<Creature*> FB;
+                    bool found = false;
+                    me->GetCreaturesWithEntryInRange(FB, 150.0f, NPC_FLASH_FREEZE_NPC);
+                    for( std::list<Creature*>::const_iterator itr = FB.begin(); itr != FB.end(); ++itr )
+                        if (!((*itr)->HasAura(SPELL_MAGE_MELT_ICE)))
+                        {
+                            me->CastSpell((*itr), SPELL_MAGE_MELT_ICE, false);
+                            found = true;
+                            break;
+                        }
+
+                    if (found)
+                    {
+                        events.Repeat(2s);
+                        break;
+                    }
+                    events.Repeat(5s);
+                }
+                break;
+            case EVENT_VICTORY_CHEER_2:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_CHEER_3, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_CHEER_3:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_CHEER_NO_SHEATHE);
+                events.ScheduleEvent(EVENT_VICTORY_DANCE, 3s, 6500ms);
+                break;
+            case EVENT_VICTORY_DANCE:
+                if (me->IsAlive())
+                    me->HandleEmoteCommand(EMOTE_ONESHOT_DANCE);
+                events.ScheduleEvent(EVENT_VICTORY_DESPAWN, 15s, 60s);
+                break;
+            case EVENT_VICTORY_DESPAWN:
+                me->DespawnOrUnsummon();
+                break;
+        }
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_VICTORY_EMOTE)
+        {
+            events.Reset();
+            me->AttackStop();
+            me->CombatStop(true);
+            me->GetMotionMaster()->Clear();
+
+            events.ScheduleEvent(EVENT_VICTORY_CHEER_2, 3s, 6500ms);
+        }
+    }
+
+    void MoveInLineOfSight(Unit*  /*who*/) override {}
+
+    void EnterEvadeMode(EvadeReason /*why*/) override {}
+    bool CanAIAttack(Unit const* t) const override { return t->GetEntry() == NPC_HODIR; }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (_instance)
+            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
+                hodir->AI()->SetData(4, 1);
+    }
+};
+
+class spell_hodir_shatter_chest_timer_aura : public AuraScript
+{
+    PrepareAuraScript(spell_hodir_shatter_chest_timer_aura);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_SHATTER_CHEST });
+    }
+
+    void HandleEffectPeriodic(AuraEffect const* /*aurEff*/)
+    {
+        if (Unit* hodir = GetTarget())
+            hodir->GetAI()->DoAction(EVENT_HARD_MODE_MISSED);
     }
 
     void Register() override
     {
-        OnEffectHit += SpellEffectFn(spell_hodir_shatter_chest::DestroyWinterCache, EFFECT_0, SPELL_EFFECT_TRIGGER_MISSILE);
-    };
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_hodir_shatter_chest_timer_aura::HandleEffectPeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
 };
 
 class spell_hodir_biting_cold_main_aura : public AuraScript
@@ -1271,8 +1286,8 @@ class spell_hodir_biting_cold_player_aura : public AuraScript
                 if (_counter >= 4)
                 {
                     if (GetStackAmount() == 2) // increasing from 2 to 3 (not checking >= to improve performance)
-                        if (InstanceScript* pInstance = target->GetInstanceScript())
-                            if (Creature* hodir = pInstance->instance->GetCreature(pInstance->GetGuidData(TYPE_HODIR)))
+                        if (InstanceScript* _instance = target->GetInstanceScript())
+                            if (Creature* hodir = _instance->GetCreature(BOSS_HODIR))
                                 hodir->AI()->SetData(2, 1);
                     ModStackAmount(1);
                     _counter = 0;
@@ -1308,6 +1323,24 @@ class spell_hodir_periodic_icicle : public SpellScript
     void Register() override
     {
         OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_hodir_periodic_icicle::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+    }
+};
+
+// 62476, 62477 - Icicle: force-casts the snowdrift icicle (62462) on the selected players
+class spell_hodir_icicle_force_cast : public SpellScript
+{
+    PrepareSpellScript(spell_hodir_icicle_force_cast);
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.remove_if(Acore::ObjectTypeIdCheck(TYPEID_PLAYER, false));
+        targets.remove_if(Acore::UnitAuraCheck(true, SPELL_FLASH_FREEZE_TRAPPED_PLAYER));
+        Acore::Containers::RandomResize(targets, GetCaster()->GetMap()->Is25ManRaid() ? 3 : 2);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_hodir_icicle_force_cast::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
     }
 };
 
@@ -1358,6 +1391,11 @@ class spell_hodir_flash_freeze_aura : public AuraScript
             if (!target || !caster || !caster->IsCreature())
                 return;
 
+            // A Flash Freeze landing after the kill would re-trap a helper and pull it out of its victory outro.
+            if (InstanceScript* instance = caster->GetInstanceScript())
+                if (instance->GetBossState(BOSS_HODIR) == DONE)
+                    return;
+
             if (Aura* aur = target->GetAura(target->IsPlayer() ? SPELL_FLASH_FREEZE_TRAPPED_PLAYER : SPELL_FLASH_FREEZE_TRAPPED_NPC))
             {
                 if (Unit* caster2 = aur->GetCaster())
@@ -1403,7 +1441,7 @@ class spell_hodir_storm_power_aura : public AuraScript
     void OnApply(AuraEffect const*  /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (Unit* caster = GetCaster())
-            if (Aura* a = caster->GetAura(GetId() == SPELL_SHAMAN_STORM_POWER_10 ? SPELL_SHAMAN_STORM_CLOUD_10 : SPELL_SHAMAN_STORM_CLOUD_25))
+            if (Aura* a = caster->GetAura(sSpellMgr->GetSpellIdForDifficulty(SPELL_SHAMAN_STORM_CLOUD, caster)))
                 a->ModStackAmount(-1);
     }
 
@@ -1427,14 +1465,14 @@ class spell_hodir_storm_cloud_aura : public AuraScript
 
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_SHAMAN_STORM_CLOUD_10, SPELL_SHAMAN_STORM_POWER_10, SPELL_SHAMAN_STORM_POWER_25 });
+        return ValidateSpellInfo({ SPELL_SHAMAN_STORM_POWER });
     }
 
     void HandleEffectPeriodic(AuraEffect const*   /*aurEff*/)
     {
         PreventDefaultAction();
         if (Unit* target = GetTarget())
-            target->CastSpell((Unit*)nullptr, (GetId() == SPELL_SHAMAN_STORM_CLOUD_10 ? SPELL_SHAMAN_STORM_POWER_10 : SPELL_SHAMAN_STORM_POWER_25), true);
+            target->CastSpell((Unit*)nullptr, (sSpellMgr->GetSpellIdForDifficulty(SPELL_SHAMAN_STORM_POWER, GetCaster())), true);
     }
 
     void Register() override
@@ -1447,6 +1485,16 @@ class spell_hodir_toasty_fire_aura : public AuraScript
 {
     PrepareAuraScript(spell_hodir_toasty_fire_aura);
 
+    bool CheckProc(AuraEffect const* /*aurEff*/, ProcEventInfo& eventInfo)
+    {
+        return eventInfo.GetActor() != eventInfo.GetProcTarget();
+    }
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_SINGED });
+    }
+
     void HandleAfterEffectApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (Unit* target = GetTarget())
@@ -1454,9 +1502,21 @@ class spell_hodir_toasty_fire_aura : public AuraScript
                 target->ToPlayer()->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_BE_SPELL_TARGET2, SPELL_MAGE_TOASTY_FIRE_AURA, 0, GetCaster());
     }
 
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
+    {
+        // The default handler would credit the campfire (the aura caster) as original caster,
+        // freezing the shared Singed stack's duration once it despawns. Credit the player instead.
+        PreventDefaultAction();
+        Unit* player = GetTarget();
+        if (Unit* target = eventInfo.GetProcTarget())
+            player->CastSpell(target, SPELL_SINGED, true, nullptr, aurEff, player->GetGUID());
+    }
+
     void Register() override
     {
+        DoCheckEffectProc += AuraCheckEffectProcFn(spell_hodir_toasty_fire_aura::CheckProc, EFFECT_1, SPELL_AURA_PROC_TRIGGER_SPELL);
         AfterEffectApply += AuraEffectApplyFn(spell_hodir_toasty_fire_aura::HandleAfterEffectApply, EFFECT_0, SPELL_AURA_MOD_STAT, AURA_EFFECT_HANDLE_SEND_FOR_CLIENT_MASK);
+        OnEffectProc += AuraEffectProcFn(spell_hodir_toasty_fire_aura::HandleProc, EFFECT_1, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
 
@@ -1528,7 +1588,7 @@ public:
 
     bool OnCheck(Player* player, Unit*  /*target*/, uint32 /*criteria_id*/) override
     {
-        return player && player->HasAllAuras(SPELL_MAGE_TOASTY_FIRE_AURA, SPELL_DRUID_STARLIGHT_AREA_AURA, SPELL_SHAMAN_STORM_POWER_10);
+        return player && player->HasAllAuras(SPELL_MAGE_TOASTY_FIRE_AURA, SPELL_DRUID_STARLIGHT_AREA_AURA, SPELL_SHAMAN_STORM_POWER);
     }
 };
 
@@ -1545,20 +1605,21 @@ public:
 
 void AddSC_boss_hodir()
 {
-    new boss_hodir();
-    new npc_ulduar_icicle();
-    new npc_ulduar_flash_freeze();
-    new npc_ulduar_toasty_fire();
+    RegisterUlduarCreatureAI(boss_hodir);
+    RegisterUlduarCreatureAI(npc_ulduar_icicle);
+    RegisterUlduarCreatureAI(npc_ulduar_flash_freeze);
+    RegisterUlduarCreatureAI(npc_ulduar_toasty_fire);
 
-    new npc_ulduar_hodir_priest();
-    new npc_ulduar_hodir_druid();
-    new npc_ulduar_hodir_shaman();
-    new npc_ulduar_hodir_mage();
+    RegisterUlduarCreatureAI(npc_ulduar_hodir_priest);
+    RegisterUlduarCreatureAI(npc_ulduar_hodir_druid);
+    RegisterUlduarCreatureAI(npc_ulduar_hodir_shaman);
+    RegisterUlduarCreatureAI(npc_ulduar_hodir_mage);
 
-    RegisterSpellScript(spell_hodir_shatter_chest);
+    RegisterSpellScript(spell_hodir_shatter_chest_timer_aura);
     RegisterSpellScript(spell_hodir_biting_cold_main_aura);
     RegisterSpellScript(spell_hodir_biting_cold_player_aura);
     RegisterSpellScript(spell_hodir_periodic_icicle);
+    RegisterSpellScript(spell_hodir_icicle_force_cast);
     RegisterSpellAndAuraScriptPair(spell_hodir_flash_freeze, spell_hodir_flash_freeze_aura);
     RegisterSpellScript(spell_hodir_storm_power_aura);
     RegisterSpellScript(spell_hodir_storm_cloud_aura);

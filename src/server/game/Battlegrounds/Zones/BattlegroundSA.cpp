@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -52,6 +52,7 @@ BattlegroundSA::BattlegroundSA()
     EndRoundTimer = 0s;
     ShipsStarted = false;
     Status = BG_SA_NOTSTARTED;
+    _nextShipIsEast = true;
 
     for (uint8 i = 0; i < 6; i++)
         GateStatus[i] = BG_SA_GATE_OK;
@@ -85,6 +86,7 @@ void BattlegroundSA::Init()
     _notEvenAScratch[TEAM_HORDE] = true;
     Status = BG_SA_WARMUP;
     _relicClicked = false;
+    _nextShipIsEast = true;
 }
 
 bool BattlegroundSA::SetupBattleground()
@@ -181,6 +183,7 @@ bool BattlegroundSA::ResetObjs()
 
     TotalTime = 0s;
     ShipsStarted = false;
+    _nextShipIsEast = true;
 
     //Graveyards!
     for (uint8 i = 0; i < BG_SA_MAX_GY; i++)
@@ -307,7 +310,7 @@ void BattlegroundSA::StartShips()
             WorldPacket pkt;
             GetBGObject(i)->BuildValuesUpdateBlockForPlayer(&data, itr->second);
             data.BuildPacket(pkt);
-            itr->second->GetSession()->SendPacket(&pkt);
+            itr->second->SendDirectMessage(&pkt);
         }
     }
     ShipsStarted = true;
@@ -574,10 +577,12 @@ void BattlegroundSA::TeleportToEntrancePosition(Player* player)
         if (!ShipsStarted)
         {
             player->CastSpell(player, 12438, true);//Without this player falls before boat loads...
-            if (urand(0, 1))
+            if (_nextShipIsEast)
                 player->TeleportTo(MAP_STRAND_OF_THE_ANCIENTS, 2682.936f, -830.368f, 15.0f, 2.895f, 0);
             else
                 player->TeleportTo(MAP_STRAND_OF_THE_ANCIENTS, 2577.003f, 980.261f, 15.0f, 0.807f, 0);
+
+            _nextShipIsEast = !_nextShipIsEast;
         }
         else
             player->TeleportTo(MAP_STRAND_OF_THE_ANCIENTS, 1600.381f, -106.263f, 8.8745f, 3.78f, 0);
@@ -698,13 +703,21 @@ void BattlegroundSA::OverrideGunFaction()
     for (uint8 i = BG_SA_GUN_1; i <= BG_SA_GUN_10; i++)
     {
         if (Creature* gun = GetBGCreature(i))
+        {
             gun->SetFaction(BG_SA_Factions[Attackers ? TEAM_ALLIANCE : TEAM_HORDE]);
+            // NullCreatureAI never evades and PvE combat refs have no timer,
+            // so attackers would stay in combat until death after damaging it.
+            gun->SetIsCombatDisallowed(true);
+        }
     }
 
     for (uint8 i = BG_SA_DEMOLISHER_1; i <= BG_SA_DEMOLISHER_4; i++)
     {
         if (Creature* dem = GetBGCreature(i))
+        {
             dem->SetFaction(BG_SA_Factions[Attackers]);
+            dem->SetIsCombatDisallowed(true);
+        }
     }
 }
 
@@ -713,6 +726,8 @@ void BattlegroundSA::DemolisherStartState(bool start)
     if (!BgCreatures[0])
         return;
 
+    // Only lock demolishers during warmup - they are attacker vehicles.
+    // Cannons/turrets are defender weapons and must remain usable from the start.
     for (uint8 i = BG_SA_DEMOLISHER_1; i <= BG_SA_DEMOLISHER_4; i++)
         if (Creature* dem = GetBGCreature(i))
         {
@@ -720,15 +735,6 @@ void BattlegroundSA::DemolisherStartState(bool start)
                 dem->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
             else
                 dem->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
-        }
-
-    for (uint8 i = BG_SA_GUN_1; i <= BG_SA_GUN_10; i++)
-        if (Creature* gun = GetBGCreature(i))
-        {
-            if (start)
-                gun->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
-            else
-                gun->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
         }
 
     // xinef: enable first gates damaging at start
@@ -795,9 +801,7 @@ GraveyardStruct const* BattlegroundSA::GetClosestGraveyard(Player* player)
 {
     GraveyardStruct const* closest = nullptr;
     float mindist = 999999.0f;
-    float x, y;
-
-    player->GetPosition(x, y);
+    float const x = player->GetPositionX();
 
     for (uint8 i = BG_SA_BEACH_GY; i < BG_SA_MAX_GY; i++)
     {
@@ -814,7 +818,7 @@ GraveyardStruct const* BattlegroundSA::GetClosestGraveyard(Player* player)
             continue;
         }
 
-        float dist = std::sqrt(pow(ret->x - x, 2) * pow(ret->y - y, 2));
+        float dist = player->GetExactDist2d(ret->x, ret->y);
         if (dist < mindist)
         {
             mindist = dist;
@@ -870,10 +874,26 @@ void BattlegroundSA::UpdateObjectInteractionFlags(uint32 objectId)
 {
     if (GameObject* go = GetBGObject(objectId))
     {
-        if (CanInteractWithObject(objectId))
+        if (CanInteractWithObject(objectId) && !IsGraveyardFlagCaptured(objectId))
             go->RemoveGameObjectFlag(GO_FLAG_NOT_SELECTABLE | GO_FLAG_INTERACT_COND | GO_FLAG_IN_USE);
         else
             go->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
+    }
+}
+
+bool BattlegroundSA::IsGraveyardFlagCaptured(uint32 objectId) const
+{
+    // Graveyards can't be recaptured by the defenders once the attackers have taken them
+    switch (objectId)
+    {
+        case BG_SA_LEFT_FLAG:
+            return GraveyardStatus[BG_SA_LEFT_CAPTURABLE_GY] == Attackers;
+        case BG_SA_RIGHT_FLAG:
+            return GraveyardStatus[BG_SA_RIGHT_CAPTURABLE_GY] == Attackers;
+        case BG_SA_CENTRAL_FLAG:
+            return GraveyardStatus[BG_SA_CENTRAL_CAPTURABLE_GY] == Attackers;
+        default:
+            return false;
     }
 }
 
@@ -913,7 +933,24 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
     if (GraveyardStatus[i] == Attackers || Source->GetTeamId() != Attackers)
         return;
 
-    GraveyardStatus[i] = Source->GetTeamId();
+    std::vector<BG_SA_Graveyards> captured = { i };
+
+    // Since patch 3.1.0, taking the South Graveyard also takes the East and West ones
+    if (i == BG_SA_CENTRAL_CAPTURABLE_GY)
+        for (BG_SA_Graveyards side : { BG_SA_LEFT_CAPTURABLE_GY, BG_SA_RIGHT_CAPTURABLE_GY })
+            if (GraveyardStatus[side] != Attackers)
+                captured.push_back(side);
+
+    // Change every owner first, so the ghosts moved below never land on a graveyard that is about to be lost
+    for (BG_SA_Graveyards gy : captured)
+        GraveyardStatus[gy] = Source->GetTeamId();
+
+    for (BG_SA_Graveyards gy : captured)
+        ApplyGraveyardCapture(gy, Source);
+}
+
+void BattlegroundSA::ApplyGraveyardCapture(BG_SA_Graveyards i, Player* Source)
+{
     // Those who are waiting to resurrect at this node are taken to the closest own node's graveyard
     GuidVector& ghost_list = m_ReviveQueue[BgCreatures[static_cast<uint16>(BG_SA_MAXNPC) + i]];
     if (!ghost_list.empty())
@@ -941,7 +978,8 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
     GraveyardStruct const* sg = sGraveyard->GetGraveyard(BG_SA_GYEntries[i]);
     if (!sg)
     {
-        LOG_ERROR("bg.battleground", "BattlegroundSA::CaptureGraveyard: non-existant GY entry: {}", BG_SA_GYEntries[i]);
+        LOG_ERROR("bg.battleground", "BattlegroundSA::ApplyGraveyardCapture: non-existant GY entry: {}",
+                  BG_SA_GYEntries[i]);
         return;
     }
 
@@ -959,7 +997,7 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
                       BG_SA_ObjSpawnlocs[flag][2], BG_SA_ObjSpawnlocs[flag][3], 0, 0, 0, 0, RESPAWN_ONE_DAY);
 
             npc = BG_SA_NPC_RIGSPARK;
-            AddCreature(BG_SA_NpcEntries[npc], npc, Attackers,
+            AddCreature(BG_SA_NpcEntries[npc], npc,
                         BG_SA_NpcSpawnlocs[npc][0], BG_SA_NpcSpawnlocs[npc][1],
                         BG_SA_NpcSpawnlocs[npc][2], BG_SA_NpcSpawnlocs[npc][3]);
 
@@ -970,14 +1008,17 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
                             BG_SA_NpcSpawnlocs[j][2], BG_SA_NpcSpawnlocs[j][3], 600);
 
                 if (Creature* dem = GetBGCreature(j))
+                {
                     dem->SetFaction(BG_SA_Factions[Attackers]);
+                    dem->SetIsCombatDisallowed(true);
+                }
             }
 
             UpdateWorldState(WORLD_STATE_BATTLEGROUND_SA_LEFT_GY_ALLIANCE, (GraveyardStatus[i] == TEAM_ALLIANCE ? 1 : 0));
             UpdateWorldState(WORLD_STATE_BATTLEGROUND_SA_LEFT_GY_HORDE, (GraveyardStatus[i] == TEAM_ALLIANCE ? 0 : 1));
             GetBgMap()->DoForAllPlayers([&](Player* player)
                 {
-                    if (player->GetTeamId() == TEAM_ALLIANCE)
+                    if (Source->GetTeamId() == TEAM_ALLIANCE)
                         ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_A_GY_WEST);
                     else
                         ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_H_GY_WEST);
@@ -1001,14 +1042,17 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
                             BG_SA_NpcSpawnlocs[j][2], BG_SA_NpcSpawnlocs[j][3], 600);
 
                 if (Creature* dem = GetBGCreature(j))
+                {
                     dem->SetFaction(BG_SA_Factions[Attackers]);
+                    dem->SetIsCombatDisallowed(true);
+                }
             }
 
             UpdateWorldState(WORLD_STATE_BATTLEGROUND_SA_RIGHT_GY_ALLIANCE, (GraveyardStatus[i] == TEAM_ALLIANCE ? 1 : 0));
             UpdateWorldState(WORLD_STATE_BATTLEGROUND_SA_RIGHT_GY_HORDE, (GraveyardStatus[i] == TEAM_ALLIANCE ? 0 : 1));
             GetBgMap()->DoForAllPlayers([&](Player* player)
                 {
-                    if (player->GetTeamId() == TEAM_ALLIANCE)
+                    if (Source->GetTeamId() == TEAM_ALLIANCE)
                         ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_A_GY_EAST);
                     else
                         ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_H_GY_EAST);
@@ -1025,16 +1069,19 @@ void BattlegroundSA::CaptureGraveyard(BG_SA_Graveyards i, Player* Source)
             UpdateWorldState(WORLD_STATE_BATTLEGROUND_SA_CENTER_GY_HORDE, (GraveyardStatus[i] == TEAM_ALLIANCE ? 0 : 1));
             GetBgMap()->DoForAllPlayers([&](Player* player)
                 {
-                    if (player->GetTeamId() == TEAM_ALLIANCE)
+                    if (Source->GetTeamId() == TEAM_ALLIANCE)
                         ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_A_GY_SOUTH);
                     else
-                        ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_A_GY_SOUTH);
+                        ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_H_GY_SOUTH);
                 });
             break;
         default:
             ABORT();
             break;
     }
+
+    // The new banner is spawned from its template, make sure the defenders can't interact with it
+    UpdateObjectInteractionFlags(flag);
 }
 
 void BattlegroundSA::EventPlayerUsedGO(Player* Source, GameObject* object)
@@ -1043,16 +1090,10 @@ void BattlegroundSA::EventPlayerUsedGO(Player* Source, GameObject* object)
     {
         if (Source->GetTeamId() == Attackers)
         {
-            GetBgMap()->DoForAllPlayers([&](Player* player)
-                {
-                    if (player->GetTeamId() == Attackers)
-                    {
-                        if (player->GetTeamId() == TEAM_ALLIANCE)
-                            ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_ALLIANCE_CAPTURED_RELIC);
-                        else
-                            ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_HORDE_CAPTURED_RELIC);
-                    }
-                });
+            if (Attackers == TEAM_ALLIANCE)
+                SendBroadcastText(BG_SA_TEXT_ALLIANCE_CAPTURED_TITAN_PORTAL, CHAT_MSG_BG_SYSTEM_ALLIANCE);
+            else
+                SendBroadcastText(BG_SA_TEXT_HORDE_CAPTURED_TITAN_PORTAL, CHAT_MSG_BG_SYSTEM_HORDE);
 
             if (Status == BG_SA_ROUND_ONE)
             {
@@ -1120,7 +1161,7 @@ void BattlegroundSA::UpdateDemolisherSpawns()
                                                  BG_SA_NpcSpawnlocs[i][2], BG_SA_NpcSpawnlocs[i][3]);
 
                             Demolisher->SetVisible(true);
-                            Demolisher->Respawn();
+                            Demolisher->Respawn(true);
                             DemoliserRespawnList.erase(i);
                         }
                     }
@@ -1141,7 +1182,7 @@ void BattlegroundSA::SendTransportInit(Player* player)
             GetBGObject(BG_SA_BOAT_TWO)->BuildCreateUpdateBlockForPlayer(&transData, player);
         WorldPacket packet;
         transData.BuildPacket(packet);
-        player->GetSession()->SendPacket(&packet);
+        player->SendDirectMessage(&packet);
     }
 }
 
@@ -1156,7 +1197,7 @@ void BattlegroundSA::SendTransportsRemove(Player* player)
             GetBGObject(BG_SA_BOAT_TWO)->BuildOutOfRangeUpdateBlock(&transData);
         WorldPacket packet;
         transData.BuildPacket(packet);
-        player->GetSession()->SendPacket(&packet);
+        player->SendDirectMessage(&packet);
     }
 }
 

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -19,6 +19,7 @@
 #define AZEROTHCORE_PET_H
 
 #include "CharmInfo.h"
+#include "DatabaseEnvFwd.h"
 #include "PetDefines.h"
 #include "TemporarySummon.h"
 
@@ -37,6 +38,16 @@ typedef std::vector<uint32> AutoSpellList;
 
 class Player;
 
+/// True when the summon's SummonProperties row carries SUMMON_PROP_FLAG_SAVE_PET_AUTOCAST.
+bool SummonSavesPetAutocast(Unit const* summon);
+
+/// Overwrites the summon's default autocast state with the one its owner last chose.
+void ApplySavedPetAutocast(Player* owner, Unit* summon);
+
+/// Records the autocast state the summon currently has, so the next summon of the same creature restores it.
+/// Called before the summon leaves the world: the state the player chose has to outlive the summon itself.
+void SavePetAutocast(Player* owner, Unit* summon);
+
 class Pet : public Guardian
 {
 public:
@@ -46,13 +57,13 @@ public:
     void AddToWorld() override;
     void RemoveFromWorld() override;
 
-    float GetNativeObjectScale() const override;
-    void SetDisplayId(uint32 modelId, float displayScale = 1.f) override;
+    // GetNativeObjectScale() is not overridden: the client already applies the CreatureFamily scale.
+    void SetDisplayId(uint32 modelId, std::optional<float> displayScale = {}) override;
 
     PetType getPetType() const { return m_petType; }
     void setPetType(PetType type) { m_petType = type; }
     bool isControlled() const { return getPetType() == SUMMON_PET || getPetType() == HUNTER_PET; }
-    bool isTemporarySummoned() const { return m_duration > 0s; }
+    bool isTemporarySummoned() const { return m_duration > 0ms; }
 
     bool IsPermanentPetFor(Player* owner) const;              // pet have tab in character windows and set UNIT_FIELD_PETNUMBER
 
@@ -99,13 +110,10 @@ public:
 
     void CastWhenWillAvailable(uint32 spellid, Unit* spellTarget, ObjectGuid oldTarget, bool spellIsPositive = false);
     void ClearCastWhenWillAvailable();
-    void RemoveSpellCooldown(uint32 spell_id, bool update /* = false */);
 
-    void _SaveSpellCooldowns(CharacterDatabaseTransaction trans);
     void _SaveAuras(CharacterDatabaseTransaction trans);
     void _SaveSpells(CharacterDatabaseTransaction trans);
 
-    void _LoadSpellCooldowns(PreparedQueryResult result);
     void _LoadAuras(PreparedQueryResult result, uint32 timediff);
     void _LoadSpells(PreparedQueryResult result);
 
@@ -136,6 +144,11 @@ public:
     uint64 GetAuraUpdateMaskForRaid() const { return m_auraRaidUpdateMask; }
     void SetAuraUpdateMaskForRaid(uint8 slot) { m_auraRaidUpdateMask |= (uint64(1) << slot); }
     void ResetAuraUpdateMaskForRaid() { m_auraRaidUpdateMask = 0; }
+    // Aura list last sent to the owner's out-of-range group members in SMSG_PARTY_MEMBER_STATS
+    PartyMemberAuraList const& GetSentPartyAuras() const { return _sentPartyAuras; }
+    void SetSentPartyAuras(PartyMemberAuraList const& auras) { _sentPartyAuras = auras; }
+    // The next update resends every entry, clearing what the viewers may still hold
+    void ResetSentPartyAuras() { _sentPartyAuras.fill(PARTY_MEMBER_AURA_UNKNOWN); }
 
     DeclinedName const* GetDeclinedNames() const { return m_declinedname.get(); }
 
@@ -164,6 +177,8 @@ protected:
     uint32     m_tempspell;
 
 private:
+    PartyMemberAuraList _sentPartyAuras;
+
     void SaveToDB(uint32, uint8, uint32) override                // override of Creature::SaveToDB     - must not be called
     {
         ABORT();
@@ -172,5 +187,6 @@ private:
     {
         ABORT();
     }
+    void CastPendingSpell();
 };
 #endif

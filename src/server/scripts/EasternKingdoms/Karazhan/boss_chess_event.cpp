@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -207,7 +207,7 @@ struct npc_echo_of_medivh : public ScriptedAI
 
         _summons.DespawnAll();
 
-        _cheatTimer = urand(45 * IN_MILLISECONDS, 100 * IN_MILLISECONDS);
+        _cheatTimer = 108 * IN_MILLISECONDS;
     }
 
     void JustSummoned(Creature* summon) override
@@ -1337,7 +1337,7 @@ struct npc_echo_of_medivh : public ScriptedAI
             if (_cheatTimer <= diff)
             {
                 HandleCheat();
-                _cheatTimer = urand(45000, 100000);
+                _cheatTimer = 108 * IN_MILLISECONDS;
             }
             else
             {
@@ -1379,6 +1379,7 @@ struct npc_echo_of_medivh : public ScriptedAI
             case MEDIVH_GOSSIP_START_PVE:
                 _instance->SetData(DATA_CHESS_GAME_PHASE, CHESS_PHASE_PVE_WARMUP);
                 SetupBoard();
+                _cheatTimer = 108 * IN_MILLISECONDS;
                 _instance->SetData(DATA_CHESS_EVENT, IN_PROGRESS);
                 Talk(TALK_EVENT_BEGIN);
                 break;

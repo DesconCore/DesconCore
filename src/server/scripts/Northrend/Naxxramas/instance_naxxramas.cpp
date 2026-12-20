@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,14 +16,50 @@
  */
 
 #include "AreaTriggerScript.h"
-#include "CellImpl.h"
-#include "CreatureAIImpl.h"
 #include "CreatureScript.h"
 #include "InstanceMapScript.h"
 #include "InstanceScript.h"
 #include "PassiveAI.h"
 #include "Player.h"
 #include "naxxramas.h"
+#include <algorithm>
+#include <array>
+#include <iterator>
+#include <set>
+
+BossBoundaryData const boundaries =
+{
+    /* Arachnid Quarter */
+    { BOSS_ANUB,      new CircleBoundary(Position(3273.376709f, -3475.876709f), Position(3195.668213f, -3475.930176f)) },
+    { BOSS_FAERLINA,  new RectangleBoundary(3315.0f, 3402.0f, -3727.0f, -3590.0f) },
+    { BOSS_FAERLINA,  new CircleBoundary(Position(3372.68f, -3648.2f), Position(3316.0f, -3704.26f)) },
+    { BOSS_MAEXXNA,   new CircleBoundary(Position(3502.2587f, -3892.1697f), Position(3418.7422f, -3840.271f)) },
+
+    /* Plague Quarter */
+    { BOSS_NOTH,      new RectangleBoundary(2618.0f, 2754.0f, -3557.43f, -3450.0f) },
+    { BOSS_HEIGAN,    new CircleBoundary(Position(2772.57f, -3685.28f), 56.0f) },
+    { BOSS_HEIGAN,    new RectangleBoundary(2723.0f, 2826.0f, -3736.0f, -3641.0f) },
+    { BOSS_LOATHEB,   new CircleBoundary(Position(2909.0f, -3997.41f), 57.0f) },
+
+    /* Military Quarter */
+    { BOSS_RAZUVIOUS, new ZRangeBoundary(260.0f, 287.0f) }, // will not chase onto the upper floor
+    { BOSS_GOTHIK,    new RectangleBoundary(2627.0f, 2764.0f, -3440.0f, -3275.0f) },
+    { BOSS_HORSEMAN,  new ParallelogramBoundary(Position(2646.0f, -2959.0f), Position(2529.0f, -3075.0f), Position(2506.0f, -2854.0f)) },
+
+    /* Construct Quarter */
+    { BOSS_PATCHWERK, new CircleBoundary(Position(3204.0f, -3241.4f), 240.0f) },
+    { BOSS_PATCHWERK, new CircleBoundary(Position(3130.8576f, -3210.36f), Position(3085.37f, -3219.85f), true) }, // entrance slime circle blocker
+    { BOSS_GROBBULUS, new CircleBoundary(Position(3204.0f, -3241.4f), 240.0f) },
+    { BOSS_GROBBULUS, new RectangleBoundary(3295.0f, 3340.0f, -3254.2f, -3230.18f, true) }, // entrance door blocker
+    { BOSS_GLUTH,     new CircleBoundary(Position(3293.0f, -3142.0f), 80.0f) },
+    { BOSS_GLUTH,     new ParallelogramBoundary(Position(3401.0f, -3149.0f), Position(3261.0f, -3028.0f), Position(3320.0f, -3267.0f)) },
+    { BOSS_GLUTH,     new ZRangeBoundary(285.0f, 310.0f) },
+    { BOSS_THADDIUS,  new ParallelogramBoundary(Position(3478.3f, -3070.0f), Position(3370.0f, -2961.5f), Position(3580.0f, -2961.5f)) },
+
+    /* Frostwyrm Lair */
+    { BOSS_SAPPHIRON, new CircleBoundary(Position(3517.627f, -5255.5f), 110.0f) },
+    { BOSS_KELTHUZAD, new CircleBoundary(Position(3716.0f, -5107.0f), 85.0f) }
+};
 
 struct LivingPoisonData
 {
@@ -32,23 +68,28 @@ struct LivingPoisonData
     uint32 DespawnTime {};
 };
 
-static const LivingPoisonData LivingPoisonDataList[3]
+static LivingPoisonData const LivingPoisonDataList[]
 {
-    { Position { 3128.59, -3118.81, 293.346, 4.76754 }, Position { 3130.322, -3156.51,  293.324 }, 15200 },
-    { Position { 3154.25, -3125.7,  293.43,  4.47694 }, Position { 3144.779, -3158.416, 293.324 }, 14800 },
-    { Position { 3175.42, -3134.86, 293.34,  4.284   }, Position { 3158.778, -3164.201, 293.312 }, 14800 }
+    { Position { 3128.59f, -3118.81f, 293.346f, 4.76754f }, Position { 3130.322f, -3156.51f,  293.324f }, 15200 },
+    { Position { 3154.25f, -3125.7f,  293.43f,  4.47694f }, Position { 3144.779f, -3158.416f, 293.324f }, 14800 },
+    { Position { 3175.42f, -3134.86f, 293.34f,  4.284f   }, Position { 3158.778f, -3164.201f, 293.312f }, 14800 }
 };
 
-static const float HeiganPos[2]
-{
-    2796, -3707
-};
+static float const LivingPoisonExplodeRadius = 1.5f;
 
-static const float HeiganEruptionSlope[3]
+// Only Bile Retchers and Sludge Belchers beyond this Y stand inside Patchwerk's room, not in the corridor before it
+static float const PatchwerkRoomMinY = -3258.0f;
+
+static Position const HeiganPos = { 2796.0f, -3707.0f };
+
+// Tolerance on the axes through Heigan's position, which bound the first and last eruption sections
+static float const HeiganSectionEdgeMargin = 1.0f;
+
+static float const HeiganEruptionSlope[HeiganEruptSectionCount - 1]
 {
-    (-3685 - HeiganPos[1]) / (2724 - HeiganPos[0]),
-    (-3647 - HeiganPos[1]) / (2749 - HeiganPos[0]),
-    (-3637 - HeiganPos[1]) / (2771 - HeiganPos[0]),
+    (-3685.0f - HeiganPos.GetPositionY()) / (2724.0f - HeiganPos.GetPositionX()),
+    (-3647.0f - HeiganPos.GetPositionY()) / (2749.0f - HeiganPos.GetPositionX()),
+    (-3637.0f - HeiganPos.GetPositionY()) / (2771.0f - HeiganPos.GetPositionX())
 };
 
 static constexpr std::array<uint32, HorsemanCount> HorsemanDataGroup
@@ -109,6 +150,7 @@ static ObjectData const creatureData[]
     { NPC_THADDIUS,        DATA_THADDIUS_BOSS        },
     { NPC_RAZUVIOUS,       DATA_RAZUVIOUS_BOSS       },
     { NPC_GOTHIK,          DATA_GOTHIK_BOSS          },
+    { NPC_HEIGAN,          DATA_HEIGAN_BOSS          },
     { NPC_BARON_RIVENDARE, DATA_BARON_RIVENDARE_BOSS },
     { NPC_SIR_ZELIEK,      DATA_SIR_ZELIEK_BOSS      },
     { NPC_LADY_BLAUMEUX,   DATA_LADY_BLAUMEUX_BOSS   },
@@ -146,18 +188,12 @@ public:
         SetPersistentDataCount(PERSISTENT_DATA_COUNT);
         LoadDoorData(doorData);
         LoadObjectData(creatureData, gameObjectData);
-
-        // GameObjects
-        for (auto& i : _heiganEruption)
-            i.clear();
-
-        // NPCs
-        _patchwerkRoomTrash.clear();
+        LoadBossBoundaries(boundaries);
 
         // Controls
-        _events.Reset();
         _currentWingTaunt = SAY_FIRST_WING_TAUNT;
         _horsemanLoaded = 0;
+        _thaddiusScreamsScheduled = false;
 
         // Achievements
         _abominationsKilled = 0;
@@ -169,19 +205,19 @@ public:
         _horsemanAchievement = true;
     }
 
-    inline void CreatureTalk(uint32 dataCreature, uint8 dialog)
+    void CreatureTalk(uint32 dataCreature, uint8 dialog)
     {
         if (Creature* creature = GetCreature(dataCreature))
             creature->AI()->Talk(dialog);
     }
 
-    inline void SetGoState(uint32 dataGameObject, GOState state)
+    void SetGoState(uint32 dataGameObject, GOState state)
     {
         if (GameObject* go = GetGameObject(dataGameObject))
             go->SetGoState(state);
     }
 
-    inline void ActivateWingPortal(GameObject* go, EncounterState state)
+    void ActivateWingPortal(GameObject* go, EncounterState state)
     {
         if (!go || state != DONE)
             return;
@@ -190,31 +226,33 @@ public:
         go->RemoveGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
     }
 
-    inline void ActivateWingPortal(uint32 wingPortal)
+    void ActivateWingPortal(uint32 wingPortal)
     {
         ActivateWingPortal(GetGameObject(wingPortal), DONE);
         _events.RescheduleEvent(EVENT_KELTHUZAD_WING_TAUNT, 6s);
     }
 
-    static inline uint8 GetEruptionSection(float x, float y)
+    static uint8 GetEruptionSection(float x, float y)
     {
-        y -= HeiganPos[1];
-        if (y < 1.0f)
+        y -= HeiganPos.GetPositionY();
+        if (y < HeiganSectionEdgeMargin)
             return 0;
 
-        x -= HeiganPos[0];
-        if (x > -1.0f)
-            return 3;
+        x -= HeiganPos.GetPositionX();
+        if (x > -HeiganSectionEdgeMargin)
+            return HeiganEruptSectionCount - 1;
 
         float slope = y / x;
-        for (uint32 i = 0; i < 3; ++i)
+        for (uint8 i = 0; i < std::size(HeiganEruptionSlope); ++i)
+        {
             if (slope > HeiganEruptionSlope[i])
                 return i;
+        }
 
-        return 3;
+        return HeiganEruptSectionCount - 1;
     }
 
-    inline void HeiganEruptSections(uint32 section)
+    void HeiganEruptSections(uint32 section)
     {
         for (uint8 i = 0; i < HeiganEruptSectionCount; ++i)
         {
@@ -233,7 +271,11 @@ public:
     {
         InstanceScript::OnPlayerEnter(player);
 
-        _events.ScheduleEvent(EVENT_THADDIUS_SCREAMS, 2min, 2min + 30s);
+        if (!_thaddiusScreamsScheduled)
+        {
+            _thaddiusScreamsScheduled = true;
+            _events.ScheduleEvent(EVENT_THADDIUS_SCREAMS, 2min, 2min + 30s);
+        }
     }
 
     void OnCreatureCreate(Creature* creature) override
@@ -248,8 +290,9 @@ public:
                 return;
             case NPC_BILE_RETCHER:
             case NPC_SLUDGE_BELCHER:
-                if (creature->GetPositionY() > -3258.0f) // we want only those inside the room, not before
+                if (creature->GetPositionY() > PatchwerkRoomMinY)
                     _patchwerkRoomTrash.push_back(creature->GetGUID());
+
                 return;
             case NPC_BARON_RIVENDARE:
             case NPC_SIR_ZELIEK:
@@ -257,6 +300,7 @@ public:
             case NPC_THANE_KORTHAZZ:
                 if (++_horsemanLoaded == HorsemanCount)
                     SetBossState(BOSS_HORSEMAN, GetBossState(BOSS_HORSEMAN));
+
                 break;
             default:
                 break;
@@ -282,6 +326,7 @@ public:
             case GO_SAPPHIRON_GATE:
                 if (GetBossState(BOSS_SAPPHIRON) == DONE)
                     go->SetGoState(GO_STATE_ACTIVE);
+
                 break;
             case GO_LOATHEB_PORTAL:
                 ActivateWingPortal(go, GetBossState(BOSS_LOATHEB));
@@ -317,8 +362,9 @@ public:
         switch (go->GetEntry())
         {
             case GO_SAPPHIRON_BIRTH:
-                if (Creature* cr = GetCreature(DATA_SAPPHIRON_BOSS))
-                    cr->AI()->DoAction(ACTION_SAPPHIRON_BIRTH);
+                if (Creature* sapphiron = GetCreature(DATA_SAPPHIRON_BOSS))
+                    sapphiron->AI()->DoAction(ACTION_SAPPHIRON_BIRTH);
+
                 break;
             default:
                 break;
@@ -327,9 +373,9 @@ public:
         InstanceScript::OnGameObjectRemove(go);
     }
 
-    bool CheckAchievementCriteriaMeet(uint32 criteria_id, Player const*  /*source*/, Unit const*  /*target*/, uint32  /*miscvalue1*/) override
+    bool CheckAchievementCriteriaMeet(uint32 criteriaId, Player const* /*source*/, Unit const* /*target*/, uint32 /*miscvalue1*/) override
     {
-        switch (criteria_id)
+        switch (criteriaId)
         {
             case ACHIEV_CRITERIA_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER_10_PLAYER:
             case ACHIEV_CRITERIA_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER_25_PLAYER:
@@ -340,8 +386,8 @@ public:
             case ACHIEV_CRITERIA_MOMMA_SAID_KNOCK_YOU_OUT_10_PLAYER:
             case ACHIEV_CRITERIA_MOMMA_SAID_KNOCK_YOU_OUT_25_PLAYER:
                 return _faerlinaAchievement;
-            case ACHIEV_CRITERIA_SHOKING_10_PLAYER:
-            case ACHIEV_CRITERIA_SHOKING_25_PLAYER:
+            case ACHIEV_CRITERIA_SHOCKING_10_PLAYER:
+            case ACHIEV_CRITERIA_SHOCKING_25_PLAYER:
                 return _thaddiusAchievement;
             case ACHIEV_CRITERIA_SPORE_LOSER_10_PLAYER:
             case ACHIEV_CRITERIA_SPORE_LOSER_25_PLAYER:
@@ -385,20 +431,51 @@ public:
             case ACHIEV_CRITERIA_THE_HUNDRED_CLUB_25_PLAYER:
                 return _sapphironAchievement;
             case ACHIEV_CRITERIA_THE_UNDYING_KELTHUZAD:
-            case ACHIEV_CRITERIA_THE_UNDYING_THE_FOUR_HORSEMEN:
-            case ACHIEV_CRITERIA_THE_UNDYING_MAEXXNA:
-            case ACHIEV_CRITERIA_THE_UNDYING_LOATHEB:
-            case ACHIEV_CRITERIA_THE_UNDYING_THADDIUS:
             case ACHIEV_CRITERIA_THE_IMMORTAL_KELTHUZAD:
+            case ACHIEV_CRITERIA_THE_UNDYING_THE_FOUR_HORSEMEN:
             case ACHIEV_CRITERIA_THE_IMMORTAL_THE_FOUR_HORSEMEN:
+            case ACHIEV_CRITERIA_THE_UNDYING_MAEXXNA:
             case ACHIEV_CRITERIA_THE_IMMORTAL_MAEXXNA:
+            case ACHIEV_CRITERIA_THE_UNDYING_LOATHEB:
             case ACHIEV_CRITERIA_THE_IMMORTAL_LOATHEB:
+            case ACHIEV_CRITERIA_THE_UNDYING_THADDIUS:
             case ACHIEV_CRITERIA_THE_IMMORTAL_THADDIUS:
-                for (int i = 0; i < MAX_ENCOUNTERS; ++i)
-                    if (GetBossState(i) != DONE)
+            {
+                uint32 currentBoss;
+                switch (criteriaId)
+                {
+                    case ACHIEV_CRITERIA_THE_UNDYING_KELTHUZAD:
+                    case ACHIEV_CRITERIA_THE_IMMORTAL_KELTHUZAD:
+                        currentBoss = BOSS_KELTHUZAD;
+                        break;
+                    case ACHIEV_CRITERIA_THE_UNDYING_THE_FOUR_HORSEMEN:
+                    case ACHIEV_CRITERIA_THE_IMMORTAL_THE_FOUR_HORSEMEN:
+                        currentBoss = BOSS_HORSEMAN;
+                        break;
+                    case ACHIEV_CRITERIA_THE_UNDYING_MAEXXNA:
+                    case ACHIEV_CRITERIA_THE_IMMORTAL_MAEXXNA:
+                        currentBoss = BOSS_MAEXXNA;
+                        break;
+                    case ACHIEV_CRITERIA_THE_UNDYING_LOATHEB:
+                    case ACHIEV_CRITERIA_THE_IMMORTAL_LOATHEB:
+                        currentBoss = BOSS_LOATHEB;
+                        break;
+                    case ACHIEV_CRITERIA_THE_UNDYING_THADDIUS:
+                    case ACHIEV_CRITERIA_THE_IMMORTAL_THADDIUS:
+                        currentBoss = BOSS_THADDIUS;
+                        break;
+                    default:
                         return false;
+                }
+
+                for (uint32 i = 0; i < MAX_ENCOUNTERS; ++i)
+                {
+                    if (i != currentBoss && GetBossState(i) != DONE)
+                        return false;
+                }
 
                 return !GetPersistentData(PERSISTENT_DATA_IMMORTAL_FAIL);
+            }
             default:
                 return false;
         }
@@ -446,11 +523,14 @@ public:
                 // pull all the trash if not killed
                 if (Creature* patchwerk = GetCreature(DATA_PATCHWERK_BOSS))
                 {
-                    for (auto& itr : _patchwerkRoomTrash)
+                    if (Unit* target = patchwerk->GetThreatMgr().GetCurrentVictim())
                     {
-                        Creature* trash = ObjectAccessor::GetCreature(*patchwerk, itr);
-                        if (trash && trash->IsAlive() && !trash->IsInCombat())
-                            trash->AI()->AttackStart(patchwerk->GetVictim());
+                        for (ObjectGuid const& guid : _patchwerkRoomTrash)
+                        {
+                            Creature* trash = ObjectAccessor::GetCreature(*patchwerk, guid);
+                            if (trash && trash->IsAlive() && !trash->IsInCombat())
+                                trash->AI()->AttackStart(target);
+                        }
                     }
                 }
 
@@ -511,10 +591,10 @@ public:
             }
             case BOSS_HORSEMAN:
             {
-                uint32 horsemanKilled = std::count_if(HorsemanDataGroup.begin(), HorsemanDataGroup.end(), [this](auto&& entry)
+                uint32 horsemanKilled = std::count_if(HorsemanDataGroup.begin(), HorsemanDataGroup.end(), [this](uint32 data)
                 {
-                    Creature* cr = GetCreature(entry);
-                    return cr && !cr->IsAlive();
+                    Creature* horseman = GetCreature(data);
+                    return horseman && !horseman->IsAlive();
                 });
 
                 switch (state)
@@ -522,16 +602,17 @@ public:
                     case NOT_STARTED:
                     {
                         _horsemanAchievement = true;
+                        _events.CancelEvent(EVENT_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER);
 
                         if (!horsemanKilled)
                             break;
 
-                        for (auto&& entry : HorsemanDataGroup)
+                        for (uint32 data : HorsemanDataGroup)
                         {
-                            if (Creature* cr = GetCreature(entry))
+                            if (Creature* horseman = GetCreature(data))
                             {
-                                cr->SetPosition(cr->GetHomePosition());
-                                cr->Respawn();
+                                horseman->SetPosition(horseman->GetHomePosition());
+                                horseman->Respawn();
                             }
                         }
 
@@ -539,22 +620,29 @@ public:
                     }
                     case IN_PROGRESS:
                     {
-                        for (auto&& entry : HorsemanDataGroup)
-                            if (Creature* cr = GetCreature(entry))
-                                cr->SetInCombatWithZone();
+                        for (uint32 data : HorsemanDataGroup)
+                        {
+                            if (Creature* horseman = GetCreature(data))
+                                horseman->SetInCombatWithZone();
+                        }
 
                         break;
                     }
                     case DONE:
                     {
+                        if (!horsemanKilled) // if no horsemen are found, assume wing is cleared
+                        {
+                            ActivateWingPortal(DATA_HORSEMAN_PORTAL);
+                            break;
+                        }
+
                         _events.RescheduleEvent(EVENT_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER, 15s);
 
                         if (horsemanKilled != HorsemanCount)
                             return false;
 
-                        // all horsemans are killed
-                        if (Creature* cr = GetCreature(DATA_BARON_RIVENDARE_BOSS))
-                            cr->CastSpell(cr, SPELL_THE_FOUR_HORSEMAN_CREDIT, true);
+                        if (Creature* baron = GetCreature(DATA_BARON_RIVENDARE_BOSS))
+                            baron->CastSpell(baron, SPELL_THE_FOUR_HORSEMAN_CREDIT, true);
 
                         ActivateWingPortal(DATA_HORSEMAN_PORTAL);
                         break;
@@ -613,8 +701,8 @@ public:
                 if (GetBossState(BOSS_THADDIUS) == DONE)
                     break;
 
-                instance->PlayDirectSoundToMap(SOUND_SCREAM + urand(0, 3));
-                return _events.ScheduleEvent(EVENT_THADDIUS_SCREAMS, 2min, 2min + 30s);
+                instance->PlayDirectSoundToMap(SOUND_SCREAM + urand(0, ThaddiusScreamSoundCount - 1));
+                return _events.ScheduleEvent(EVENT_THADDIUS_SCREAMS, 5min, 10min);
             }
             case EVENT_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER:
                 _horsemanAchievement = false;
@@ -646,7 +734,10 @@ public:
                 return CreatureTalk(DATA_BARON_RIVENDARE_BOSS, SAY_HORSEMEN_DIALOG2);
             case EVENT_FROSTWYRM_WATERFALL_DOOR:
                 SetGoState(DATA_SAPPHIRON_GATE, GO_STATE_ACTIVE);
-                return _events.ScheduleEvent(EVENT_KELTHUZAD_LICH_KING_TALK1, 5s);
+                if (GetBossState(BOSS_KELTHUZAD) != DONE)
+                    _events.ScheduleEvent(EVENT_KELTHUZAD_LICH_KING_TALK1, 5s);
+
+                break;
             case EVENT_KELTHUZAD_LICH_KING_TALK1:
                 CreatureTalk(DATA_KELTHUZAD_BOSS, SAY_SAPP_DIALOG1);
                 return _events.ScheduleEvent(EVENT_KELTHUZAD_LICH_KING_TALK2, 10s);
@@ -675,6 +766,7 @@ private:
     EventMap _events;
     uint8 _currentWingTaunt;
     uint8 _horsemanLoaded;
+    bool _thaddiusScreamsScheduled;
 
     // GameObjects
     std::set<GameObject*> _heiganEruption[HeiganEruptSectionCount];
@@ -692,10 +784,10 @@ private:
     bool _horsemanAchievement;
 };
 
-class npc_mr_bigglesworth : public NullCreatureAI
+class npc_mr_bigglesworth : public CritterAI
 {
 public:
-    npc_mr_bigglesworth(Creature* c) : NullCreatureAI(c) { }
+    npc_mr_bigglesworth(Creature* creature) : CritterAI(creature) { }
 
     void JustDied(Unit* /*killer*/) override
     {
@@ -703,22 +795,22 @@ public:
         if (!instance)
             return;
 
-        Creature* kelThuzard = instance->GetCreature(DATA_KELTHUZAD_BOSS);
-        if (!kelThuzard)
+        Creature* kelThuzad = instance->GetCreature(DATA_KELTHUZAD_BOSS);
+        if (!kelThuzad)
             return;
 
-        kelThuzard->AI()->Talk(SAY_CAT_DIED);
+        kelThuzad->AI()->Talk(SAY_CAT_DIED);
     }
 };
 
 class npc_living_poison : public NullCreatureAI
 {
 public:
-    npc_living_poison(Creature* c) : NullCreatureAI(c) { }
+    npc_living_poison(Creature* creature) : NullCreatureAI(creature) { }
 
     void UpdateAI(uint32 /*diff*/) override
     {
-        if (me->SelectNearestTarget(1.5f, true))
+        if (me->SelectNearestTarget(LivingPoisonExplodeRadius, true))
             me->CastSpell(me, SPELL_EXPLODE, true);
     }
 };
@@ -726,7 +818,7 @@ public:
 class npc_naxxramas_trigger : public NullCreatureAI
 {
 public:
-    npc_naxxramas_trigger(Creature* c) : NullCreatureAI(c) { }
+    npc_naxxramas_trigger(Creature* creature) : NullCreatureAI(creature) { }
 
     void Reset() override
     {
@@ -742,11 +834,13 @@ public:
             case EVENT_SUMMON_LIVING_POISON:
             {
                 for (LivingPoisonData const& entry : LivingPoisonDataList)
-                    if (Creature* cr = me->SummonCreature(NPC_LIVING_POISON, entry.Start, TEMPSUMMON_TIMED_DESPAWN, entry.DespawnTime))
+                {
+                    if (Creature* poison = me->SummonCreature(NPC_LIVING_POISON, entry.Start, TEMPSUMMON_TIMED_DESPAWN, entry.DespawnTime))
                     {
-                        cr->AddUnitMovementFlag(MOVEMENTFLAG_WALKING);
-                        cr->GetMotionMaster()->MovePoint(0, entry.End, false);
+                        poison->AddUnitMovementFlag(MOVEMENTFLAG_WALKING);
+                        poison->GetMotionMaster()->MovePoint(0, entry.End, FORCED_MOVEMENT_NONE, 0.0f, false);
                     }
+                }
 
                 _events.Repeat(5s);
                 break;

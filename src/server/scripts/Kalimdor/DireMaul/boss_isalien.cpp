@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -52,14 +52,7 @@ struct boss_isalien : public BossAI
     void Reset() override
     {
         _Reset();
-        _scheduler.CancelAll();
-        summons.DespawnAll();
         _phase = PHASE_NONE;
-
-        _scheduler.SetValidator([this]
-            {
-                return !me->HasUnitState(UNIT_STATE_CASTING);
-            });
     }
 
     void DamageTaken(Unit* /*attacker*/, uint32& /*damage*/, DamageEffectType /*type*/, SpellSchoolMask /*school*/) override
@@ -67,7 +60,7 @@ struct boss_isalien : public BossAI
         if (_phase != PHASE_REGROWTH && me->HealthBelowPct(80.f))
         {
             _phase = PHASE_REGROWTH;
-            _scheduler.Schedule(25s, 30s, [this](TaskContext context)
+            scheduler.Schedule(25s, 30s, [this](TaskContext context)
                 {
                     Position randomPos = me->GetRandomPoint(me->GetPosition(), 15.f);
                     me->GetMotionMaster()->MovePoint(POINT_RANDOM, randomPos);
@@ -82,15 +75,16 @@ struct boss_isalien : public BossAI
         }
     }
 
+    // Skips BossAI's zone-in so Empyreans keep proximity aggro
     void JustSummoned(Creature* summon) override
     {
         summons.Summon(summon);
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
-        _scheduler.Schedule(4s, 5s, [this](TaskContext context)
+        _JustEngagedWith(who);
+        scheduler.Schedule(4s, 5s, [this](TaskContext context)
             {
                 DoCastRandomTarget(SPELL_NET);
                 context.Repeat(12s, 15s);
@@ -111,27 +105,13 @@ struct boss_isalien : public BossAI
             });
     }
 
-    void UpdateAI(uint32 diff) override
-    {
-        if (!UpdateVictim())
-        {
-            return;
-        }
-
-        _scheduler.Update(diff, [this]
-            {
-                DoMeleeAttackIfReady();
-            });
-    }
-
     void JustDied(Unit* /*killer*/) override
     {
         _JustDied();
         Talk(SAY_DEATH);
     }
 
-protected:
-    TaskScheduler _scheduler;
+private:
     uint8 _phase;
 };
 

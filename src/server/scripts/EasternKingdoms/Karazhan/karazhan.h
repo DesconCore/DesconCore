@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -23,27 +23,22 @@
 #define KarazhanScriptName "instance_karazhan"
 #define DataHeader "KZ"
 
-uint32 const EncounterCount = 12;
+uint32 const EncounterCount = 11;
 
 enum KZDataTypes
 {
     DATA_ATTUMEN                    = 0,
     DATA_MOROES                     = 1,
     DATA_MAIDEN                     = 2,
-    DATA_OPTIONAL_BOSS              = 3,
-    DATA_OPERA_PERFORMANCE          = 4,
-    DATA_CURATOR                    = 5,
+    DATA_OPERA_PERFORMANCE          = 3,
+    DATA_CURATOR                    = 4,
+    DATA_TERESTIAN                  = 5,
     DATA_ARAN                       = 6,
-    DATA_TERESTIAN                  = 7,
-    DATA_NETHERSPITE                = 8,
-    DATA_CHESS_EVENT                = 9,
-    DATA_MALCHEZAAR                 = 10,
-    DATA_NIGHTBANE                  = 11,
-    DATA_SERVANT_QUARTERS           = 12,
+    DATA_NETHERSPITE                = 7,
+    DATA_CHESS_EVENT                = 8,
+    DATA_MALCHEZAAR                 = 9,
+    DATA_NIGHTBANE                  = 10,
     DATA_OPERA_OZ_DEATHCOUNT        = 13,
-    DATA_KILREK                     = 14,
-
-    MAX_ENCOUNTERS                  = 15,
 
     DATA_GO_CURTAINS                = 18,
     DATA_GO_STAGEDOORLEFT           = 19,
@@ -73,7 +68,9 @@ enum KZDataTypes
     DATA_ROAR                       = 41,
     DATA_STRAWMAN                   = 42,
     DATA_TINHEAD                    = 43,
-    DATA_TITO                       = 44
+    DATA_TITO                       = 44,
+
+    DATA_MIRKBLOOD                  = 45
 };
 
 enum KZOperaEvents
@@ -131,11 +128,14 @@ enum KZCreatures
     NPC_ROOK_A                          = 21160,
     NPC_KING_H                          = 21752,
     NPC_KING_A                          = 21684,
+    NPC_CHESS_STATUS_BAR                = 22520,
     NPC_CHESS_EVENT_MEDIVH_CHEAT_FIRES  = 22521,
 
     // Malchezaar Helpers
     NPC_INFERNAL_TARGET                 = 17644,
-    NPC_INFERNAL_RELAY                  = 17645
+    NPC_INFERNAL_RELAY                  = 17645,
+
+    NPC_TENRIS_MIRKBLOOD                = 28194
 
 };
 
@@ -167,10 +167,15 @@ enum KZGameObjectIds
 
 enum KZMisc
 {
+    // Persistent data
+    DATA_SERVANT_QUARTERS_KILLED            = 0,
+
     OPTIONAL_BOSS_REQUIRED_DEATH_COUNT      = 50,
 
     ACTION_CHESS_PIECE_RESET_ORIENTATION    = 1
 };
+
+uint32 constexpr PersistentDataCount = 1;
 
 enum KarazhanSpells
 {

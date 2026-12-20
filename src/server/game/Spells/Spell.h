@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -38,7 +38,17 @@ class SpellEvent;
 class ByteBuffer;
 class BasicEvent;
 
+namespace Acore
+{
+    enum class WorldObjectSpellAreaTargetSearchReason
+    {
+        Area,
+        Chain
+    };
+}
+
 #define SPELL_CHANNEL_UPDATE_INTERVAL (1 * IN_MILLISECONDS)
+#define TRAJECTORY_MISSILE_SIZE 3.0f
 
 enum SpellCastFlags
 {
@@ -113,7 +123,7 @@ public:
     SpellCastTargets();
     ~SpellCastTargets();
 
-    void Read(ByteBuffer& data, Unit* caster);
+    void Read(ByteBuffer& data, WorldObject* caster);
     void Write(ByteBuffer& data);
 
     uint32 GetTargetMask() const { return m_targetMask; }
@@ -175,14 +185,15 @@ public:
     float GetDist2d() const { return m_src._position.GetExactDist2d(&m_dst._position); }
     float GetSpeedXY() const { return m_speed * cos(m_elevation); }
     float GetSpeedZ() const { return m_speed * std::sin(m_elevation); }
+    static bool IsValidTrajectory(float elevation, float speed);
 
-    void Update(Unit* caster);
+    void Update(WorldObject* caster);
     void OutDebug() const;
 
     // Xinef: Channel data
     void SetObjectTargetChannel(ObjectGuid targetGUID);
     void SetDstChannel(SpellDestination const& spellDest);
-    WorldObject* GetObjectTargetChannel(Unit* caster) const;
+    WorldObject* GetObjectTargetChannel(WorldObject* caster) const;
     bool HasDstChannel() const;
     SpellDestination const* GetDstChannel() const;
 
@@ -242,7 +253,7 @@ enum SpellEffectHandleMode
 // Xinef: special structure containing data for channel target spells
 struct ChannelTargetData
 {
-    ChannelTargetData(ObjectGuid cguid, const SpellDestination* dst) : channelGUID(cguid)
+    ChannelTargetData(ObjectGuid cguid, SpellDestination const* dst) : channelGUID(cguid)
     {
         if (dst)
             spellDst = *dst;
@@ -265,6 +276,7 @@ struct TargetInfo
     bool   crit:1;
     bool   scaleAura:1;
     int32  damage;
+    int32  damageBeforeTakenMods;
 };
 
 static const uint32 SPELL_INTERRUPT_NONPLAYER = 32747;
@@ -288,7 +300,7 @@ class Spell
     friend void Unit::SetCurrentCastedSpell(Spell* pSpell);
     friend class SpellScript;
 public:
-    Spell(Unit* caster, SpellInfo const* info, TriggerCastFlags triggerFlags, ObjectGuid originalCasterGUID = ObjectGuid::Empty, bool skipCheck = false);
+    Spell(WorldObject* caster, SpellInfo const* info, TriggerCastFlags triggerFlags, ObjectGuid originalCasterGUID = ObjectGuid::Empty, bool skipCheck = false);
     ~Spell();
 
     void EffectNULL(SpellEffIndex effIndex);
@@ -439,10 +451,10 @@ public:
     void SelectEffectTypeImplicitTargets(uint8 effIndex);
 
     uint32 GetSearcherTypeMask(SpellTargetObjectTypes objType, ConditionList* condList);
-    template<class SEARCHER> void SearchTargets(SEARCHER& searcher, uint32 containerMask, Unit* referer, Position const* pos, float radius);
+    template<class SEARCHER> void SearchTargets(SEARCHER& searcher, uint32 containerMask, WorldObject* referer, Position const* pos, float radius);
 
     WorldObject* SearchNearbyTarget(float range, SpellTargetObjectTypes objectType, SpellTargetCheckTypes selectionType, ConditionList* condList = nullptr);
-    void SearchAreaTargets(std::list<WorldObject*>& targets, float range, Position const* position, Unit* referer, SpellTargetObjectTypes objectType, SpellTargetCheckTypes selectionType, ConditionList* condList);
+    void SearchAreaTargets(std::list<WorldObject*>& targets, float range, Position const* position, WorldObject* referer, SpellTargetObjectTypes objectType, SpellTargetCheckTypes selectionType, ConditionList* condList, Acore::WorldObjectSpellAreaTargetSearchReason searchReason = Acore::WorldObjectSpellAreaTargetSearchReason::Area, SpellTargetReferenceTypes referenceType = TARGET_REFERENCE_TYPE_CASTER);
     void SearchChainTargets(std::list<WorldObject*>& targets, uint32 chainTargets, WorldObject* target, SpellTargetObjectTypes objectType, SpellTargetCheckTypes selectType, SpellTargetSelectionCategories selectCategory, ConditionList* condList, bool isChainHeal);
 
     SpellCastResult prepare(SpellCastTargets const* targets, AuraEffect const* triggeredByAura = nullptr);
@@ -458,7 +470,7 @@ public:
     void TakeReagents();
     void TakeCastItem();
 
-    SpellCastResult CheckCast(bool strict);
+    SpellCastResult CheckCast(bool strict, uint32* param1 = nullptr, uint32* param2 = nullptr);
     SpellCastResult CheckPetCast(Unit* target);
 
     // handlers
@@ -470,7 +482,7 @@ public:
 
     void OnSpellLaunch();
 
-    SpellCastResult CheckItems();
+    SpellCastResult CheckItems(uint32* param1 = nullptr, uint32* param2 = nullptr);
     SpellCastResult CheckSpellFocus();
     SpellCastResult CheckRange(bool strict);
     SpellCastResult CheckPower();
@@ -484,6 +496,10 @@ public:
     void DelayedChannel();
     uint32 getState() const { return m_spellState; }
     void setState(uint32 state) { m_spellState = state; }
+    bool HasUpdatedProjectilePosition() const { return _projectilePositionUpdated; }
+    void MarkProjectilePositionUpdated() { _projectilePositionUpdated = true; }
+    bool HasUpdatedMissileTrajectory() const { return _missileTrajectoryUpdated; }
+    void MarkMissileTrajectoryUpdated() { _missileTrajectoryUpdated = true; }
 
     void DoCreateItem(uint8 effIndex, uint32 itemId);
     void WriteSpellGoTargets(WorldPacket* data);
@@ -494,12 +510,15 @@ public:
     void CheckSrc() { if (!m_targets.HasSrc()) m_targets.SetSrc(*m_caster); }
     void CheckDst() { if (!m_targets.HasDst()) m_targets.SetDst(*m_caster); }
 
-    static void WriteCastResultInfo(WorldPacket& data, Player* caster, SpellInfo const* spellInfo, uint8 castCount, SpellCastResult result, SpellCustomErrors customError);
-    static void SendCastResult(Player* caster, SpellInfo const* spellInfo, uint8 castCount, SpellCastResult result, SpellCustomErrors customError = SPELL_CUSTOM_ERROR_NONE);
-    void SendCastResult(SpellCastResult result);
+    static void WriteCastResultInfo(WorldPacket& data, Player* caster, SpellInfo const* spellInfo, uint8 castCount,
+        SpellCastResult result, SpellCustomErrors customError, uint32* param1 = nullptr, uint32* param2 = nullptr);
+    static void SendCastResult(Player* caster, SpellInfo const* spellInfo, uint8 castCount, SpellCastResult result,
+        SpellCustomErrors customError = SPELL_CUSTOM_ERROR_NONE, uint32* param1 = nullptr, uint32* param2 = nullptr);
+    void SendCastResult(SpellCastResult result, uint32* param1 = nullptr, uint32* param2 = nullptr);
     void SendPetCastResult(SpellCastResult result);
     void SendSpellStart();
     void SendSpellGo();
+
     void SendSpellCooldown();
     void SendLogExecute();
     void ExecuteLogEffectTakeTargetPower(uint8 effIndex, Unit* target, uint32 PowerType, uint32 powerTaken, float gainMultiplier);
@@ -522,7 +541,8 @@ public:
 
     SpellInfo const* const m_spellInfo;
     Item* m_CastItem;
-    Item* m_weaponItem;
+    // Caster's weapon at CheckItems() time, kept by GUID: the item may be destroyed before the proc reads it
+    ObjectGuid m_weaponItemGUID;
     ObjectGuid m_castItemGUID;
     uint8 m_cast_count;
     uint32 m_glyphIndex;
@@ -553,8 +573,10 @@ public:
     void ReSetTimer() { m_timer = m_casttime > 0 ? m_casttime : 0; }
     int32 GetCastTimeRemaining() { return m_timer;}
     bool IsNextMeleeSwingSpell() const;
-    bool IsTriggered() const { return HasTriggeredCastFlag(TRIGGERED_FULL_MASK); };
+    bool IsTriggered() const { return HasTriggeredCastFlag(TRIGGERED_IS_TRIGGERED_MASK); };
     bool HasTriggeredCastFlag(TriggerCastFlags flag) const { return _triggeredCastFlags & flag; };
+    [[nodiscard]] bool IsProcDisabled() const { return HasTriggeredCastFlag(TRIGGERED_DISALLOW_PROC_EVENTS); }
+    [[nodiscard]] bool IsFromPreDeathAura() const { return _fromPreDeathAura; }
     bool IsChannelActive() const { return m_caster->GetUInt32Value(UNIT_CHANNEL_SPELL) != 0; }
     bool IsAutoActionResetSpell() const;
     bool IsIgnoringCooldowns() const;
@@ -574,8 +596,16 @@ public:
 
     CurrentSpellTypes GetCurrentContainer() const;
 
-    Unit* GetCaster() const { return m_caster; }
+    WorldObject* GetCaster() const { return m_caster; }
     Unit* GetOriginalCaster() const { return m_originalCaster; }
+    // Resolves the Unit the effect handlers should act as: the original caster
+    // (e.g. the owner of a trap) when set, otherwise the caster itself if it is a Unit.
+    Unit* GetUnitCasterForEffectHandlers() const;
+    Unit* GetOriginalTarget() const;
+    // the GameObject this spell is cast from, if any: the caster itself, a GameObject
+    // original caster, or the GameObject behind a summoned world trigger
+    GameObject* GetGameObjectCaster() const;
+    std::optional<float> GetLOSCollisionHeight() const;
     SpellInfo const* GetSpellInfo() const { return m_spellInfo; }
     int32 GetPowerCost() const { return m_powerCost; }
 
@@ -590,7 +620,13 @@ public:
     void LoadScripts();
     std::list<TargetInfo>* GetUniqueTargetInfo() { return &m_UniqueTargetInfo; }
 
+    // number of units hit by the given effect - only meaningful once targets have been fully selected
+    [[nodiscard]] int32 GetUnitTargetCountForEffect(SpellEffIndex effect) const;
+    // position of the unit in the list of units hit by the given effect, -1 when it is not part of that list
+    [[nodiscard]] int32 GetUnitTargetIndexForEffect(ObjectGuid const& target, SpellEffIndex effect) const;
+
     [[nodiscard]] uint32 GetTriggeredByAuraTickNumber() const { return m_triggeredByAuraSpell.tickNumber; }
+    [[nodiscard]] SpellInfo const* GetTriggeredByAuraSpellInfo() const { return m_triggeredByAuraSpell.spellInfo; }
 
     [[nodiscard]] TriggerCastFlags GetTriggeredCastFlags() const { return _triggeredCastFlags; }
 
@@ -603,13 +639,15 @@ public:
 
     void SendLoot(ObjectGuid guid, LootType loottype);
 
-    Unit* const m_caster;
+    WorldObject* const m_caster;
 
     SpellValue* const m_spellValue;
 
     ObjectGuid m_originalCasterGUID;                    // real source of cast (aura caster/etc), used for spell targets selection
     // e.g. damage around area spell trigered by victim aura and damage enemies of aura caster
     Unit* m_originalCaster;                             // cached pointer for m_originalCaster, updated at Spell::UpdatePointers()
+
+    ObjectGuid m_originalTargetGUID;                    // unit target saved before InitExplicitTargets strips it
 
     Spell** m_selfContainer;                            // pointer to our spell container (if applicable)
 
@@ -658,6 +696,9 @@ public:
     WorldLocation* destTarget;
     int32 damage;
     SpellEffectHandleMode effectHandleMode;
+    Unit* m_reflectionTarget;
+    ObjectGuid m_reflectionTargetGuid;
+    Position m_reflectionTargetPosition;
     // used in effects handlers
     Aura* m_spellAura;
 
@@ -671,6 +712,7 @@ public:
     // Damage and healing in effects need just calculate
     int32 m_damage;           // Damge   in effects count here
     int32 m_healing;          // Healing in effects count here
+    int32 m_damageBeforeTakenMods;
 
     // ******************************************
     // Spell trigger system
@@ -769,6 +811,9 @@ public:
 
     SpellEvent* _spellEvent;
     TriggerCastFlags _triggeredCastFlags;
+    bool _fromPreDeathAura{false};
+    bool _projectilePositionUpdated{false};
+    bool _missileTrajectoryUpdated{false};
 
     // if need this can be replaced by Aura copy
     // we can't store original aura link to prevent access to deleted auras
@@ -789,14 +834,14 @@ namespace Acore
 {
     struct WorldObjectSpellTargetCheck
     {
-        Unit* _caster;
-        Unit* _referer;
+        WorldObject* _caster;
+        WorldObject* _referer;
         SpellInfo const* _spellInfo;
         SpellTargetCheckTypes _targetSelectionType;
         ConditionSourceInfo* _condSrcInfo;
         ConditionList* _condList;
 
-        WorldObjectSpellTargetCheck(Unit* caster, Unit* referer, SpellInfo const* spellInfo,
+        WorldObjectSpellTargetCheck(WorldObject* caster, WorldObject* referer, SpellInfo const* spellInfo,
                                     SpellTargetCheckTypes selectionType, ConditionList* condList);
         ~WorldObjectSpellTargetCheck();
         bool operator()(WorldObject* target);
@@ -806,7 +851,7 @@ namespace Acore
     {
         float _range;
         Position const* _position;
-        WorldObjectSpellNearbyTargetCheck(float range, Unit* caster, SpellInfo const* spellInfo,
+        WorldObjectSpellNearbyTargetCheck(float range, WorldObject* caster, SpellInfo const* spellInfo,
                                           SpellTargetCheckTypes selectionType, ConditionList* condList);
         bool operator()(WorldObject* target);
     };
@@ -815,22 +860,24 @@ namespace Acore
     {
         float _range;
         Position const* _position;
-        WorldObjectSpellAreaTargetCheck(float range, Position const* position, Unit* caster,
-                                        Unit* referer, SpellInfo const* spellInfo, SpellTargetCheckTypes selectionType, ConditionList* condList);
+        Acore::WorldObjectSpellAreaTargetSearchReason _searchReason;
+        SpellTargetReferenceTypes _referenceType;
+        WorldObjectSpellAreaTargetCheck(float range, Position const* position, WorldObject* caster,
+                                        WorldObject* referer, SpellInfo const* spellInfo, SpellTargetCheckTypes selectionType, ConditionList* condList, Acore::WorldObjectSpellAreaTargetSearchReason searchReason = Acore::WorldObjectSpellAreaTargetSearchReason::Area, SpellTargetReferenceTypes referenceType = TARGET_REFERENCE_TYPE_CASTER);
         bool operator()(WorldObject* target);
     };
 
     struct WorldObjectSpellConeTargetCheck : public WorldObjectSpellAreaTargetCheck
     {
         float _coneAngle;
-        WorldObjectSpellConeTargetCheck(float coneAngle, float range, Unit* caster,
+        WorldObjectSpellConeTargetCheck(float coneAngle, float range, WorldObject* caster,
                                         SpellInfo const* spellInfo, SpellTargetCheckTypes selectionType, ConditionList* condList);
         bool operator()(WorldObject* target);
     };
 
     struct WorldObjectSpellTrajTargetCheck : public WorldObjectSpellAreaTargetCheck
     {
-        WorldObjectSpellTrajTargetCheck(float range, Position const* position, Unit* caster,
+        WorldObjectSpellTrajTargetCheck(float range, Position const* position, WorldObject* caster,
                                         SpellInfo const* spellInfo, SpellTargetCheckTypes selectionType, ConditionList* condList);
         bool operator()(WorldObject* target);
     };

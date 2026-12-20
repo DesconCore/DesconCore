@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -21,24 +21,33 @@
 #include "ScriptMgr.h"
 #include "WorldSocket.h"
 #include <boost/system/error_code.hpp>
+#include <chrono>
 
 class WorldSocketThread : public NetworkThread<WorldSocket>
 {
 public:
-    void SocketAdded(std::shared_ptr<WorldSocket> sock) override
+    void SocketAdded(std::shared_ptr<WorldSocket> const& sock) override
     {
         sock->SetSendBufferSize(sWorldSocketMgr.GetApplicationSendBufferSize());
+        sock->SetMaxRecvQueuePackets(sWorldSocketMgr.GetMaxRecvQueuePackets());
+        sock->SetMaxRecvQueueBytes(sWorldSocketMgr.GetMaxRecvQueueBytes());
+        sock->SetMaxSendQueueBytes(sWorldSocketMgr.GetMaxSendQueueBytes());
+        sock->SetPreAuthTimeout(std::chrono::seconds(sWorldSocketMgr.GetPreAuthTimeout()));
         sScriptMgr->OnSocketOpen(sock);
     }
 
-    void SocketRemoved(std::shared_ptr<WorldSocket> sock) override
+    void SocketRemoved(std::shared_ptr<WorldSocket> const& sock) override
     {
         sScriptMgr->OnSocketClose(sock);
     }
 };
 
 WorldSocketMgr::WorldSocketMgr() :
-    BaseSocketMgr(), _socketSystemSendBufferSize(-1), _socketApplicationSendBufferSize(4096), _tcpNoDelay(true)
+    BaseSocketMgr(), _socketSystemSendBufferSize(-1), _socketApplicationSendBufferSize(4096),
+    _maxRecvQueuePackets(WorldSocket::DEFAULT_MAX_RECV_QUEUE_PACKETS),
+    _maxRecvQueueBytes(WorldSocket::DEFAULT_MAX_RECV_QUEUE_BYTES),
+    _maxSendQueueBytes(WorldSocket::DEFAULT_MAX_SEND_QUEUE_BYTES),
+    _preAuthTimeout(WorldSocket::DEFAULT_PRE_AUTH_TIMEOUT), _tcpNoDelay(true)
 {
 }
 
@@ -65,12 +74,21 @@ bool WorldSocketMgr::StartWorldNetwork(Acore::Asio::IoContext& ioContext, std::s
         return false;
     }
 
+    _maxRecvQueuePackets = sConfigMgr->GetOption<uint32>("Network.MaxRecvQueuePackets",
+        WorldSocket::DEFAULT_MAX_RECV_QUEUE_PACKETS);
+    _maxRecvQueueBytes = sConfigMgr->GetOption<uint32>("Network.MaxRecvQueueBytes",
+        static_cast<uint32>(WorldSocket::DEFAULT_MAX_RECV_QUEUE_BYTES));
+    _maxSendQueueBytes = sConfigMgr->GetOption<uint32>("Network.MaxSendQueueBytes",
+        static_cast<uint32>(WorldSocket::DEFAULT_MAX_SEND_QUEUE_BYTES));
+    _preAuthTimeout = sConfigMgr->GetOption<uint32>("Network.PreAuthTimeout",
+        WorldSocket::DEFAULT_PRE_AUTH_TIMEOUT);
+
     if (!BaseSocketMgr::StartNetwork(ioContext, bindIp, port, threadCount))
         return false;
 
     _acceptor->AsyncAcceptWithCallback<&WorldSocketMgr::OnSocketAccept>();
 
-    sScriptMgr->OnNetworkStart();
+    sScriptMgr->OnNetworkStart(ioContext);
     return true;
 }
 
@@ -81,7 +99,7 @@ void WorldSocketMgr::StopNetwork()
     sScriptMgr->OnNetworkStop();
 }
 
-void WorldSocketMgr::OnSocketOpen(tcp::socket&& sock, uint32 threadIndex)
+void WorldSocketMgr::OnSocketOpen(IoContextTcpSocket&& sock, uint32 threadIndex)
 {
     // set some options here
     if (_socketSystemSendBufferSize >= 0)
@@ -109,12 +127,11 @@ void WorldSocketMgr::OnSocketOpen(tcp::socket&& sock, uint32 threadIndex)
         }
     }
 
-    BaseSocketMgr::OnSocketOpen(std::forward<tcp::socket>(sock), threadIndex);
+    BaseSocketMgr::OnSocketOpen(std::move(sock), threadIndex);
 }
 
 NetworkThread<WorldSocket>* WorldSocketMgr::CreateThreads() const
 {
-
     NetworkThread<WorldSocket>* threads = new WorldSocketThread[GetNetworkThreadCount()];
 
     bool proxyProtocolEnabled = sConfigMgr->GetOption<bool>("Network.EnableProxyProtocol", false, true);

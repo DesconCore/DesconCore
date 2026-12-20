@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,7 +18,9 @@
 #include "MapUpdater.h"
 #include "DatabaseEnv.h"
 #include "LFGMgr.h"
+#include "Log.h"
 #include "Map.h"
+#include "MapMgr.h"
 #include "Metric.h"
 
 class UpdateRequest
@@ -50,6 +52,27 @@ private:
     MapUpdater& m_updater;
     uint32 m_diff;
     uint32 s_diff;
+};
+
+class MapPreloadRequest : public UpdateRequest
+{
+public:
+    MapPreloadRequest(uint32 mapId, MapUpdater& updater)
+        : _mapId(mapId), _updater(updater)
+    {
+    }
+
+    void call() override
+    {
+        Map* map = sMapMgr->CreateBaseMap(_mapId);
+        LOG_INFO("server.loading", ">> Loading All Grids For Map {} ({})", map->GetId(), map->GetMapName());
+        map->LoadAllGrids();
+        _updater.update_finished();
+    }
+
+private:
+    uint32 _mapId;
+    MapUpdater& _updater;
 };
 
 class LFGUpdateRequest : public UpdateRequest
@@ -120,6 +143,11 @@ void MapUpdater::schedule_update(Map& map, uint32 diff, uint32 s_diff)
     schedule_task(new MapUpdateRequest(map, *this, diff, s_diff));
 }
 
+void MapUpdater::schedule_map_preload(uint32 mapid)
+{
+    schedule_task(new MapPreloadRequest(mapid, *this));
+}
+
 void MapUpdater::schedule_lfg_update(uint32 diff)
 {
     schedule_task(new LFGUpdateRequest(*this, diff));
@@ -132,8 +160,9 @@ bool MapUpdater::activated()
 
 void MapUpdater::update_finished()
 {
-    // Atomic decrement for pending_requests
-    if (pending_requests.fetch_sub(1, std::memory_order_acquire) == 1)
+    // Release, so the acquire load in wait() synchronizes with every worker's decrement and sees
+    // the map updates they made: the decrements are RMWs, so they all extend one release sequence.
+    if (pending_requests.fetch_sub(1, std::memory_order_release) == 1)
     {
         // Only notify when pending_requests becomes 0 (i.e., all tasks are finished)
         std::lock_guard<std::mutex> lock(_lock);  // Lock only for condition variable notification

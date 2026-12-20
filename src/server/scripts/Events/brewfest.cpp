@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -23,6 +23,7 @@
 #include "GameObjectScript.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "LFGMgr.h"
 #include "PassiveAI.h"
@@ -30,6 +31,7 @@
 #include "ScriptedGossip.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
 #include "TaskScheduler.h"
@@ -101,7 +103,7 @@ struct npc_brewfest_keg_reciver : public ScriptedAI
                 player->DestroyItemCount(ITEM_PORTABLE_BREWFEST_KEG, 1, true);
 
                 // Additional Work
-                uint32 spellCooldown = player->GetSpellCooldownDelay(SPELL_COOLDOWN_CHECKER) / IN_MILLISECONDS;
+                uint32 spellCooldown = player->GetSpellHistory()->GetRemainingCooldown(SPELL_COOLDOWN_CHECKER) / IN_MILLISECONDS;
                 if (spellCooldown > (HOUR * 18 - 900)) // max aproximated time - 12 minutes
                 {
                     if (Aura* aur = player->GetAura(SPELL_RAM_AURA))
@@ -123,7 +125,7 @@ struct npc_brewfest_keg_reciver : public ScriptedAI
         if (uiSender == GOSSIP_NEIL || uiSender == GOSSIP_RAY)
         {
             player->CastSpell(player, SPELL_COOLDOWN_CHECKER, true);
-            player->AddSpellCooldown(SPELL_COOLDOWN_CHECKER, 0, 18 * HOUR * IN_MILLISECONDS);
+            player->GetSpellHistory()->AddCooldown(SPELL_COOLDOWN_CHECKER, 0, 18h);
         }
 
         if (uiAction != 4)
@@ -142,6 +144,30 @@ enum barkTrigger
     QUEST_BARK_FOR_VOODOO               = 11408,
     QUEST_BARK_FOR_BARLEY               = 11293,
     QUEST_BARK_FOR_THUNDERBREW          = 11294,
+
+    // Bark for Drohn's Distillery!
+    SAY_DROHN_DISTILLERY_1              = 23520,
+    SAY_DROHN_DISTILLERY_2              = 23521,
+    SAY_DROHN_DISTILLERY_3              = 23522,
+    SAY_DROHN_DISTILLERY_4              = 23523,
+
+    // Bark for T'chali's Voodoo Brewery!
+    SAY_TCHALIS_VOODOO_1                = 23524,
+    SAY_TCHALIS_VOODOO_2                = 23525,
+    SAY_TCHALIS_VOODOO_3                = 23526,
+    SAY_TCHALIS_VOODOO_4                = 23527,
+
+    // Bark for the Barleybrews!
+    SAY_BARLEYBREW_1                    = 23464,
+    SAY_BARLEYBREW_2                    = 23465,
+    SAY_BARLEYBREW_3                    = 23466,
+    SAY_BARLEYBREW_4                    = 22941,
+
+    // Bark for the Thunderbrews!
+    SAY_THUNDERBREW_1                   = 23467,
+    SAY_THUNDERBREW_2                   = 23468,
+    SAY_THUNDERBREW_3                   = 23469,
+    SAY_THUNDERBREW_4                   = 22942
 };
 
 struct npc_brewfest_bark_trigger : public ScriptedAI
@@ -193,60 +219,27 @@ struct npc_brewfest_bark_trigger : public ScriptedAI
                 if (q_status.CreatureOrGOCount[me->GetEntry() - 24202] == 0)
                 {
                     player->KilledMonsterCredit(me->GetEntry());
-                    player->Say(GetTextFor(me->GetEntry(), quest).c_str(), LANG_UNIVERSAL, player);
+                    player->Say(GetTextFor(quest), player);
                 }
             }
         }
     }
 
-    std::string GetTextFor(uint32  /*entry*/, uint32 questId)
+    uint32 GetTextFor(uint32 questId)
     {
-        std::string str = "";
         switch (questId)
         {
             case QUEST_BARK_FOR_DROHN:
+                return RAND(SAY_DROHN_DISTILLERY_1, SAY_DROHN_DISTILLERY_2, SAY_DROHN_DISTILLERY_3, SAY_DROHN_DISTILLERY_4);
             case QUEST_BARK_FOR_VOODOO:
-                {
-                    switch (urand(0, 3))
-                    {
-                        case 0:
-                            str = "Join with your brothers and sisters at " + std::string(questId == QUEST_BARK_FOR_DROHN ? "Drohn's Distillery" : "T'chali's Voodoo Brewery") + " and drink for the horde!";
-                            break;
-                        case 1:
-                            str = "If you think an orc can hit hard, check out their brew, it hits even harder! See for yourself at " + std::string(questId == QUEST_BARK_FOR_DROHN ? "Drohn's Distillery" : "T'chali's Voodoo Brewery") + ", only at Brewfest!";
-                            break;
-                        case 2:
-                            str = "Celebrate Brewfest with orcs that know what a good drink really is! Check out " + std::string(questId == QUEST_BARK_FOR_DROHN ? "Drohn's Distillery" : "T'chali's Voodoo Brewery") + " at Brewfest!";
-                            break;
-                        case 3:
-                            str = std::string(questId == QUEST_BARK_FOR_DROHN ? "Drohn's Distillery" : "T'chali's Voodoo Brewery") + "  knows how to party hard! Check them out at Brewfest!";
-                            break;
-                    }
-                    break;
-                }
+                return RAND(SAY_TCHALIS_VOODOO_1, SAY_TCHALIS_VOODOO_2, SAY_TCHALIS_VOODOO_3, SAY_TCHALIS_VOODOO_4);
             case QUEST_BARK_FOR_BARLEY:
+                return RAND(SAY_BARLEYBREW_1, SAY_BARLEYBREW_2, SAY_BARLEYBREW_3, SAY_BARLEYBREW_4);
             case QUEST_BARK_FOR_THUNDERBREW:
-                {
-                    switch (urand(0, 3))
-                    {
-                        case 0:
-                            str = "Join with your brothers and sisters at " + std::string(questId == QUEST_BARK_FOR_BARLEY ? "Barleybrews" : "Thunderbrews") + " and drink for the alliance!";
-                            break;
-                        case 1:
-                            str = "If you think an dwarf can hit hard, check out their brew, it hits even harder! See for yourself at " + std::string(questId == QUEST_BARK_FOR_BARLEY ? "Barleybrews" : "Thunderbrews") + ", only at Brewfest!";
-                            break;
-                        case 2:
-                            str = "Celebrate Brewfest with dwarves that know what a good drink really is! Check out " + std::string(questId == QUEST_BARK_FOR_BARLEY ? "Barleybrews" : "Thunderbrews") + " at Brewfest!";
-                            break;
-                        case 3:
-                            str = std::string(questId == QUEST_BARK_FOR_BARLEY ? "Barleybrews" : "Thunderbrews") + "  knows how to party hard! Check them out at Brewfest!";
-                            break;
-                    }
-                    break;
-                }
+                return RAND(SAY_THUNDERBREW_1, SAY_THUNDERBREW_2, SAY_THUNDERBREW_3, SAY_THUNDERBREW_4);
+            default:
+                return 0;
         }
-
-        return str;
     }
 };
 
@@ -367,10 +360,10 @@ struct npc_dark_iron_attack_generator : public ScriptedAI
                     if (AllowStart())
                     {
                         PrepareEvent();
-                        events.RepeatEvent(300000);
+                        events.Repeat(300s);
                         return;
                     }
-                    events.RepeatEvent(2000);
+                    events.Repeat(2s);
                     break;
                 }
             case EVENT_SPAWN_MOLE_MACHINE:
@@ -393,7 +386,7 @@ struct npc_dark_iron_attack_generator : public ScriptedAI
                         if (Creature* cr = me->SummonCreature(NPC_MOLE_MACHINE_TRIGGER, x, y, 398.11f, 0.0f))
                             cr->CastSpell(cr, SPELL_SPAWN_MOLE_MACHINE, true);
                     }
-                    events.RepeatEvent(3000);
+                    events.Repeat(3s);
                     break;
                 }
             case EVENT_PRE_FINISH_ATTACK:
@@ -410,7 +403,7 @@ struct npc_dark_iron_attack_generator : public ScriptedAI
                 }
             case EVENT_BARTENDER_SAY:
                 {
-                    events.RepeatEvent(12000);
+                    events.Repeat(12s);
                     Creature* sayer = GetRandomBartender();
                     if (!sayer)
                         return;
@@ -603,7 +596,7 @@ struct npc_dark_iron_attack_mole_machine : public ScriptedAI
             {
                 me->SummonCreature(NPC_DARK_IRON_GUZZLER, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ(), 0.0f, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 6000);
                 summonTimer = 0;
-                me->DespawnOrUnsummon(3000);
+                me->DespawnOrUnsummon(3s);
             }
         }
     }
@@ -793,7 +786,7 @@ struct npc_brewfest_super_brew_trigger : public ScriptedAI
             Player* player = nullptr;
             Acore::AnyPlayerInObjectRangeCheck checker(me, 2.0f);
             Acore::PlayerSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(me, player, checker);
-            Cell::VisitWorldObjects(me, searcher, 2.0f);
+            Cell::VisitObjects(me, searcher, 2.0f);
             if (player)
             {
                 player->CastSpell(player, SPELL_DRUNKEN_MASTER, true);
@@ -1372,56 +1365,6 @@ struct npc_brew_bubble : public NullCreatureAI
     }
 };
 
-enum BrewfestRevelerEnum
-{
-    FACTION_ALLIANCE    = 1934,
-    FACTION_HORDE       = 1935,
-
-    SPELL_BREWFEST_REVELER_TRANSFORM_GOBLIN_MALE          = 44003,
-    SPELL_BREWFEST_REVELER_TRANSFORM_GOBLIN_FEMALE        = 44004,
-    SPELL_BREWFEST_REVELER_TRANSFORM_BE                   = 43907,
-    SPELL_BREWFEST_REVELER_TRANSFORM_ORC                  = 43914,
-    SPELL_BREWFEST_REVELER_TRANSFORM_TAUREN               = 43915,
-    SPELL_BREWFEST_REVELER_TRANSFORM_TROLL                = 43916,
-    SPELL_BREWFEST_REVELER_TRANSFORM_UNDEAD               = 43917,
-
-    SPELL_DRUNKEN_BREWFEST_REVELER_TRANSFORM_GOBLIN_MALE  = 44096
-};
-
-class spell_brewfest_reveler_transform : public AuraScript
-{
-    PrepareAuraScript(spell_brewfest_reveler_transform);
-
-    void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
-    {
-        uint32 factionId = FACTION_ALLIANCE;
-        switch (m_scriptSpellId)
-        {
-            case SPELL_BREWFEST_REVELER_TRANSFORM_BE:
-            case SPELL_BREWFEST_REVELER_TRANSFORM_ORC:
-            case SPELL_BREWFEST_REVELER_TRANSFORM_TAUREN:
-            case SPELL_BREWFEST_REVELER_TRANSFORM_TROLL:
-            case SPELL_BREWFEST_REVELER_TRANSFORM_UNDEAD:
-                factionId = FACTION_HORDE;
-                break;
-            case SPELL_BREWFEST_REVELER_TRANSFORM_GOBLIN_MALE:
-            case SPELL_BREWFEST_REVELER_TRANSFORM_GOBLIN_FEMALE:
-            case SPELL_DRUNKEN_BREWFEST_REVELER_TRANSFORM_GOBLIN_MALE:
-                factionId = FACTION_FRIENDLY;
-                break;
-            default:
-                break;
-        }
-
-        GetTarget()->SetFaction(factionId);
-    }
-
-    void Register() override
-    {
-        AfterEffectApply += AuraEffectApplyFn(spell_brewfest_reveler_transform::OnApply, EFFECT_0, SPELL_AURA_TRANSFORM, AURA_EFFECT_HANDLE_REAL);
-    }
-};
-
 class spell_brewfest_relay_race_force_cast : public SpellScript
 {
     PrepareSpellScript(spell_brewfest_relay_race_force_cast);
@@ -1525,7 +1468,6 @@ enum DirebrewMisc
     GOSSIP_OPTION_APOLOGIZE             = 1,
     DATA_TARGET_GUID                    = 1,
     MAX_ANTAGONISTS                     = 3,
-    DATA_COREN                          = 33,
     GO_MACHINE_SUMMONER                 = 188508
 };
 
@@ -1721,12 +1663,12 @@ struct npc_coren_direbrew : public ScriptedAI
                 case EVENT_SUMMON_MOLE_MACHINE:
                 {
                     me->CastCustomSpell(SPELL_MOLE_MACHINE_TARGET_PICKER, SPELLVALUE_MAX_TARGETS, 1, nullptr, true);
-                    _events.RepeatEvent(15 * IN_MILLISECONDS);
+                    _events.Repeat(15s);
                     break;
                 }
                 case EVENT_DIREBREW_DISARM:
                     DoCastSelf(SPELL_DIREBREW_DISARM_PRE_CAST, true);
-                    _events.RepeatEvent(20 * IN_MILLISECONDS);
+                    _events.Repeat(20s);
                     break;
                 default:
                     break;
@@ -1750,7 +1692,7 @@ struct npc_coren_direbrew_sisters : public ScriptedAI
 {
     npc_coren_direbrew_sisters(Creature* creature) : ScriptedAI(creature) { }
 
-    void SetGUID(ObjectGuid guid, int32 id) override
+    void SetGUID(ObjectGuid const& guid, int32 id) override
     {
         if (id == DATA_TARGET_GUID)
         {
@@ -1807,28 +1749,6 @@ struct npc_coren_direbrew_sisters : public ScriptedAI
 private:
     ObjectGuid _targetGUID;
     TaskScheduler _scheduler;
-};
-
-struct npc_direbrew_minion : public ScriptedAI
-{
-    npc_direbrew_minion(Creature* creature) : ScriptedAI(creature), _instance(creature->GetInstanceScript()) {}
-
-    void Reset() override
-    {
-        me->SetFaction(FACTION_GOBLIN_DARK_IRON_BAR_PATRON);
-        DoZoneInCombat();
-    }
-
-    void IsSummonedBy(WorldObject* /*summoner*/) override
-    {
-        if (Creature* coren = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_COREN)))
-        {
-            coren->AI()->JustSummoned(me);
-        }
-    }
-
-private:
-    InstanceScript* _instance;
 };
 
 struct npc_direbrew_antagonist : public ScriptedAI
@@ -2134,7 +2054,6 @@ void AddSC_event_brewfest_scripts()
     RegisterSpellScript(spell_brewfest_unfill_keg);
     RegisterSpellScript(spell_brewfest_toss_mug);
     RegisterSpellScript(spell_brewfest_add_mug);
-    RegisterSpellScript(spell_brewfest_reveler_transform);
     RegisterSpellScript(spell_brewfest_relay_race_force_cast);
 
     // beer effect
@@ -2143,7 +2062,6 @@ void AddSC_event_brewfest_scripts()
     // Coren Direbrew
     RegisterCreatureAI(npc_coren_direbrew);
     RegisterCreatureAI(npc_coren_direbrew_sisters);
-    RegisterCreatureAI(npc_direbrew_minion);
     RegisterCreatureAI(npc_direbrew_antagonist);
     new go_direbrew_mole_machine();
     RegisterSpellScript(spell_direbrew_summon_mole_machine_target_picker);

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -51,14 +51,13 @@ class npc_daphne_stilwell : public CreatureScript
 public:
     npc_daphne_stilwell() : CreatureScript("npc_daphne_stilwell") { }
 
-    bool OnQuestAccept(Player* player, Creature* creature, const Quest* quest) override
+    bool OnQuestAccept(Player* player, Creature* creature, Quest const* quest) override
     {
         if (quest->GetQuestId() == QUEST_TOME_VALOR)
         {
             creature->AI()->Talk(SAY_DS_START);
-
             if (npc_escortAI* pEscortAI = CAST_AI(npc_daphne_stilwell::npc_daphne_stilwellAI, creature->AI()))
-                pEscortAI->Start(true, true, player->GetGUID());
+                pEscortAI->Start(true, player->GetGUID());
         }
 
         return true;
@@ -82,6 +81,7 @@ public:
             textCounter = SAY_DS_DOWN_1;
         }
 
+        using CreatureAI::WaypointReached;
         void WaypointReached(uint32 waypointId) override
         {
             Player* player = GetPlayerForEscort();
@@ -117,7 +117,7 @@ public:
                     me->SummonCreature(NPC_DEFIAS_RAIDER, -11438.14f, 1607.6f, 70.94f, 4.38f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 60000);
                     break;
                 case 10:
-                    SetRun(false);
+                    me->SetWalk(true);
                     break;
                 case 11:
                     Talk(SAY_DS_PROLOGUE);
@@ -162,24 +162,20 @@ public:
                 Talk(textCounter++, GetPlayerForEscort());
         }
 
-        void Update(const uint32 diff)
+        void UpdateEscortAI(uint32 /*diff*/) override
         {
-            npc_escortAI::UpdateAI(diff);
-
             if (!UpdateVictim())
                 return;
 
-            if (me->isAttackReady(BASE_ATTACK))
+            if (me->IsWithinMeleeRange(me->GetVictim()))
             {
-                if (!me->IsWithinDist(me->GetVictim(), ATTACK_DISTANCE))
-                    DoCastVictim(SPELL_SHOOT, true);
-                else
-                {
-                    me->SetSheath(SHEATH_STATE_MELEE);
-                    me->AttackerStateUpdate(me->GetVictim());
-                }
-
-                me->resetAttackTimer();
+                me->SetSheath(SHEATH_STATE_MELEE);
+                DoMeleeAttackIfReady();
+            }
+            else if (me->isAttackReady())
+            {
+                me->SetSheath(SHEATH_STATE_RANGED);
+                DoCastVictim(SPELL_SHOOT);
             }
         }
     };

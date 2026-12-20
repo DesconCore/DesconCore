@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,6 +16,8 @@
  */
 
 #include "TOTP.h"
+#include "Optional.h"
+#include "StringConvert.h"
 #include "Timer.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -49,4 +51,13 @@ static constexpr uint32 HMAC_RESULT_SIZE = 20;
         (token == GenerateToken(secret, now)) ||
         (token == GenerateToken(secret, now + TOTP_INTERVAL))
     );
+}
+
+/*static*/ bool Acore::Crypto::TOTP::ValidateToken(Secret const& secret, std::string_view token)
+{
+    Optional<uint32> parsed = Acore::StringTo<uint32>(token);
+    if (!parsed)
+        return false;
+
+    return ValidateToken(secret, *parsed);
 }

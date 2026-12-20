@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -40,16 +40,6 @@
 #include <boost/stacktrace.hpp>
 #include <sstream>
 #endif
-
-class PingOperation : public SQLOperation
-{
-    //! Operation for idle delaythreads
-    bool Execute() override
-    {
-        m_conn->Ping();
-        return true;
-    }
-};
 
 template <class T>
 DatabaseWorkerPool<T>::DatabaseWorkerPool() :
@@ -90,6 +80,11 @@ uint32 DatabaseWorkerPool<T>::Open()
 
     LOG_INFO("sql.driver", "Opening DatabasePool '{}'. Asynchronous connections: {}, synchronous connections: {}.",
         GetDatabaseName(), _async_threads, _synch_threads);
+
+    _queue->Cancel();
+    _connections[IDX_ASYNC].clear();
+    _connections[IDX_SYNCH].clear();
+    _queue->Reset();
 
     uint32 error = OpenConnections(IDX_ASYNC, _async_threads);
 
@@ -475,6 +470,20 @@ template <class T>
 std::size_t DatabaseWorkerPool<T>::QueueSize() const
 {
     return _queue->Size();
+}
+
+template <class T>
+void DatabaseWorkerPool<T>::InitPreparedStatementSizesForTest(std::size_t count, uint8 paramCapacity)
+{
+    _preparedStatementSize.assign(count, paramCapacity);
+}
+
+template <class T>
+SQLOperation* DatabaseWorkerPool<T>::PopQueuedOperationForTest()
+{
+    SQLOperation* op = nullptr;
+    _queue->Pop(op);
+    return op;
 }
 
 template <class T>

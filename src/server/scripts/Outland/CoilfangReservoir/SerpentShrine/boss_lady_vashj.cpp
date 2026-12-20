@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -68,24 +68,24 @@ enum Misc
     NPC_TRIGGER                     = 15384
 };
 
+enum Actions
+{
+    ACTION_MAGIC_BARRIER_REMOVED    = 1
+};
+
 struct boss_lady_vashj : public BossAI
 {
     boss_lady_vashj(Creature* creature) : BossAI(creature, DATA_LADY_VASHJ)
     {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-
         _intro = false;
     }
 
     void Reset() override
     {
         _count = 0;
-        _recentlySpoken = false;
         _batTimer = 20s;
         _playerAngle = 0.0f;
+        _shieldPhase = false;
         BossAI::Reset();
 
         ScheduleHealthCheckEvent(70, [&]{
@@ -93,21 +93,13 @@ struct boss_lady_vashj : public BossAI
             scheduler.CancelAll();
             me->CastStop();
             me->SetReactState(REACT_PASSIVE);
-            me->GetMotionMaster()->MovePoint(POINT_HOME, me->GetHomePosition().GetPositionX(), me->GetHomePosition().GetPositionY(), me->GetHomePosition().GetPositionZ(), true, true);
+            me->GetMotionMaster()->MovePoint(POINT_HOME, me->GetHomePosition().GetPositionX(), me->GetHomePosition().GetPositionY(), me->GetHomePosition().GetPositionZ(), FORCED_MOVEMENT_NONE, 0.f, true, true);
         });
     }
 
     void KilledUnit(Unit* /*victim*/) override
     {
-        if (!_recentlySpoken)
-        {
-            Talk(SAY_SLAY);
-            _recentlySpoken = true;
-        }
-        scheduler.Schedule(6s, [this](TaskContext)
-        {
-            _recentlySpoken = false;
-        });
+        Talk(SAY_SLAY);
     }
 
     void JustDied(Unit* killer) override
@@ -133,7 +125,7 @@ struct boss_lady_vashj : public BossAI
                 summon->CastSpell(summon, SPELL_MAGIC_BARRIER);
                 break;
             case NPC_ENCHANTED_ELEMENTAL:
-                summon->GetMotionMaster()->MoveFollow(me, 0.0f, 0.0f, MOTION_SLOT_ACTIVE, false);
+                summon->GetMotionMaster()->MoveFollow(me, 0.0f, 0.0f, MOTION_SLOT_ACTIVE, false, false);
                 summon->SetWalk(true);
                 summon->SetReactState(REACT_PASSIVE);
                 break;
@@ -182,6 +174,7 @@ struct boss_lady_vashj : public BossAI
 
         me->AddUnitState(UNIT_STATE_ROOT);
         me->SetFacingTo(me->GetHomePosition().GetOrientation());
+        _shieldPhase = true;
         instance->SetData(DATA_ACTIVATE_SHIELD, 0);
         scheduler.Schedule(2400ms, [this](TaskContext context)
         {
@@ -208,26 +201,37 @@ struct boss_lady_vashj : public BossAI
         {
             DoCastSelf(SPELL_SUMMON_TAINTED_ELEMENTAL, true);
             context.Repeat(50s);
-        }).Schedule(1s, [this](TaskContext context)
-        {
-            if (!me->HasAura(SPELL_MAGIC_BARRIER))
-            {
-                Talk(SAY_PHASE3);
-                me->ClearUnitState(UNIT_STATE_ROOT);
-                me->SetReactState(REACT_AGGRESSIVE);
-                me->GetMotionMaster()->MoveChase(me->GetVictim());
-                scheduler.CancelAll();
+        });
+    }
 
-                ScheduleSpells();
-                scheduler.Schedule(5s, [this](TaskContext context)
-                {
-                    DoCastSelf(SPELL_SUMMON_TOXIC_SPOREBAT, true);
-                    _batTimer = 20s - static_cast<std::chrono::seconds>(std::min(_count++, 16));
-                    context.Repeat(_batTimer);
-                });
-            }
-            else
-                context.Repeat(1s);
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_MAGIC_BARRIER_REMOVED)
+            return;
+
+        if (!_shieldPhase || !me->IsAlive() || me->IsInEvadeMode())
+            return;
+
+        if (me->HasAura(SPELL_MAGIC_BARRIER))
+            return;
+
+        StartPhaseThree();
+    }
+
+    void StartPhaseThree()
+    {
+        _shieldPhase = false;
+        Talk(SAY_PHASE3);
+        me->ClearUnitState(UNIT_STATE_ROOT);
+        me->SetReactState(REACT_AGGRESSIVE);
+        scheduler.CancelAll();
+
+        ScheduleSpells();
+        scheduler.Schedule(5s, [this](TaskContext context)
+        {
+            DoCastSelf(SPELL_SUMMON_TOXIC_SPOREBAT, true);
+            _batTimer = 20s - static_cast<std::chrono::seconds>(std::min(_count++, 16));
+            context.Repeat(_batTimer);
         });
     }
 
@@ -263,8 +267,8 @@ struct boss_lady_vashj : public BossAI
 
 private:
     float _playerAngle;
-    bool _recentlySpoken;
     bool _intro;
+    bool _shieldPhase;
     int32 _count;
     std::chrono::seconds _batTimer;
 };
@@ -275,7 +279,12 @@ class spell_lady_vashj_magic_barrier : public AuraScript
 
     void HandleEffectRemove(AuraEffect const*  /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        Unit::DealDamage(GetTarget(), GetTarget(), GetTarget()->CountPctFromMaxHealth(5));
+        Unit* target = GetTarget();
+        Unit::DealDamage(target, target, target->CountPctFromMaxHealth(5));
+
+        // The removed barrier is already off the aura list, so HasAura in DoAction only sees the remaining ones
+        if (target->GetEntry() == NPC_LADY_VASHJ)
+            target->ToCreature()->AI()->DoAction(ACTION_MAGIC_BARRIER_REMOVED);
     }
 
     void Register() override
@@ -401,6 +410,26 @@ class spell_lady_vashj_summons : public SpellScript
     }
 };
 
+// Spell 38132 - Paralyze (applied to player when looting Tainted Core item 31088)
+class spell_lady_vashj_tainted_core_paralyze : public AuraScript
+{
+    PrepareAuraScript(spell_lady_vashj_tainted_core_paralyze);
+
+    void HandleEffectRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_DEATH)
+            return;
+
+        if (Player* player = GetTarget()->ToPlayer())
+            player->DestroyItemCount(ITEM_TAINTED_CORE, -1, true);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_lady_vashj_tainted_core_paralyze::HandleEffectRemove, EFFECT_0, SPELL_AURA_MOD_ROOT, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 void AddSC_boss_lady_vashj()
 {
     RegisterSerpentShrineAI(boss_lady_vashj);
@@ -409,4 +438,5 @@ void AddSC_boss_lady_vashj()
     RegisterSpellScript(spell_lady_vashj_summon_sporebat);
     RegisterSpellScript(spell_lady_vashj_spore_drop_effect);
     RegisterSpellScript(spell_lady_vashj_summons);
+    RegisterSpellScript(spell_lady_vashj_tainted_core_paralyze);
 }

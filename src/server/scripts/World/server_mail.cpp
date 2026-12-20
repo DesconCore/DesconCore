@@ -1,21 +1,20 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "CreatureScript.h"
 #include "Player.h"
 #include "PlayerScript.h"
 #include "QueryResult.h"
@@ -36,7 +35,8 @@ public:
         if (!session)
             return;
 
-        uint32 playerGUID = player->GetGUID().GetCounter();
+        ObjectGuid playerGuid = player->GetGUID();
+        uint32 playerGUID = playerGuid.GetCounter();
         bool isAlliance = player->GetTeamId() == TEAM_ALLIANCE;
 
         for (auto const& [mailId, servMail] : serverMailStore)
@@ -46,9 +46,13 @@ public:
             stmt->SetData(1, mailId);
 
             // Capture servMail by value
-            auto callback = [session, servMailWrapper = std::reference_wrapper<ServerMail const>(servMail), isAlliance](PreparedQueryResult result)
+            auto callback = [session, playerGuid, servMailWrapper = std::reference_wrapper<ServerMail const>(servMail), isAlliance](PreparedQueryResult result)
                 {
                     ServerMail const& servMail = servMailWrapper.get();  // Dereference the wrapper to get the original object
+
+                    Player* sessionPlayer = session->GetPlayer();
+                    if (!sessionPlayer || sessionPlayer->GetGUID() != playerGuid)
+                        return;
 
                     if (!result)
                     {
@@ -57,8 +61,9 @@ public:
                         std::vector<ServerMailCondition> const& conditions = servMail.conditions;
 
                         sServerMailMgr->SendServerMail(
-                            session->GetPlayer(),
+                            sessionPlayer,
                             servMail.id,
+                            servMail.senderEntry,
                             money,
                             items,
                             conditions,

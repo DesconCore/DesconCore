@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -20,11 +20,22 @@
 
 #include "ScriptObject.h"
 #include "SharedDefines.h"
+#include "DBCStructure.h"
 #include <vector>
 
 // TODO to remove
 #include "AchievementMgr.h"
 #include "KillRewarder.h"
+
+namespace Trainer
+{
+    enum class SpellState : uint8;
+}
+
+namespace WorldPackets::NPC
+{
+    class TrainerList;
+}
 
 enum PlayerHook
 {
@@ -39,14 +50,18 @@ enum PlayerHook
     PLAYERHOOK_ON_CREATURE_KILL,
     PLAYERHOOK_ON_CREATURE_KILLED_BY_PET,
     PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE,
+    PLAYERHOOK_ON_CREATURE_KILL_CREDIT,
     PLAYERHOOK_ON_LEVEL_CHANGED,
     PLAYERHOOK_ON_FREE_TALENT_POINTS_CHANGED,
     PLAYERHOOK_ON_TALENTS_RESET,
+    PLAYERHOOK_CAN_LEARN_TALENT,
     PLAYERHOOK_ON_AFTER_SPEC_SLOT_CHANGED,
     PLAYERHOOK_ON_BEFORE_UPDATE,
     PLAYERHOOK_ON_UPDATE,
+    PLAYERHOOK_ON_AFTER_UPDATE,
     PLAYERHOOK_ON_MONEY_CHANGED,
     PLAYERHOOK_ON_BEFORE_LOOT_MONEY,
+    PLAYERHOOK_ON_BEFORE_SEND_LOOT,
     PLAYERHOOK_ON_GIVE_EXP,
     PLAYERHOOK_ON_REPUTATION_CHANGE,
     PLAYERHOOK_ON_REPUTATION_RANK_CHANGE,
@@ -55,12 +70,8 @@ enum PlayerHook
     PLAYERHOOK_ON_DUEL_REQUEST,
     PLAYERHOOK_ON_DUEL_START,
     PLAYERHOOK_ON_DUEL_END,
-    PLAYERHOOK_ON_CHAT,
     PLAYERHOOK_ON_BEFORE_SEND_CHAT_MESSAGE,
-    PLAYERHOOK_ON_CHAT_WITH_RECEIVER,
-    PLAYERHOOK_ON_CHAT_WITH_GROUP,
-    PLAYERHOOK_ON_CHAT_WITH_GUILD,
-    PLAYERHOOK_ON_CHAT_WITH_CHANNEL,
+    PLAYERHOOK_CAN_SPEAK_UNLEARNED_LANGUAGE,
     PLAYERHOOK_ON_EMOTE,
     PLAYERHOOK_ON_TEXT_EMOTE,
     PLAYERHOOK_ON_SPELL_CAST,
@@ -68,6 +79,7 @@ enum PlayerHook
     PLAYERHOOK_ON_LOGIN,
     PLAYERHOOK_ON_BEFORE_LOGOUT,
     PLAYERHOOK_ON_LOGOUT,
+    PLAYERHOOK_CAN_MARK_ACCOUNT_OFFLINE,
     PLAYERHOOK_ON_CREATE,
     PLAYERHOOK_ON_DELETE,
     PLAYERHOOK_ON_FAILED_DELETE,
@@ -92,7 +104,9 @@ enum PlayerHook
     PLAYERHOOK_ON_BEING_CHARMED,
     PLAYERHOOK_ON_AFTER_SET_VISIBLE_ITEM_SLOT,
     PLAYERHOOK_ON_AFTER_MOVE_ITEM_FROM_INVENTORY,
+    PLAYERHOOK_ON_AFTER_MOVE_ITEM_TO_INVENTORY,
     PLAYERHOOK_ON_EQUIP,
+    PLAYERHOOK_ON_UNEQUIP_ITEM,
     PLAYERHOOK_ON_PLAYER_JOIN_BG,
     PLAYERHOOK_ON_PLAYER_JOIN_ARENA,
     PLAYERHOOK_GET_CUSTOM_GET_ARENA_TEAM_ID,
@@ -133,6 +147,7 @@ enum PlayerHook
     PLAYERHOOK_CAN_SEND_MAIL,
     PLAYERHOOK_PETITION_BUY,
     PLAYERHOOK_PETITION_SHOW_LIST,
+    PLAYERHOOK_ON_BEFORE_PETITION_SIGN,
     PLAYERHOOK_ON_REWARD_KILL_REWARDER,
     PLAYERHOOK_CAN_GIVE_MAIL_REWARD_AT_GIVE_LEVEL,
     PLAYERHOOK_ON_DELETE_FROM_DB,
@@ -192,6 +207,7 @@ enum PlayerHook
     PLAYERHOOK_ON_PLAYER_ENTER_COMBAT,
     PLAYERHOOK_ON_PLAYER_LEAVE_COMBAT,
     PLAYERHOOK_ON_QUEST_ABANDON,
+    PLAYERHOOK_ON_PLAYER_QUEST_ACCEPT,
     PLAYERHOOK_ON_GET_QUEST_RATE,
     PLAYERHOOK_ON_CAN_PLAYER_FLY_IN_ZONE,
     PLAYERHOOK_ANTICHEAT_SET_CAN_FLY_BY_SERVER,
@@ -207,16 +223,27 @@ enum PlayerHook
     PLAYERHOOK_ON_CAN_UPDATE_SKILL,
     PLAYERHOOK_ON_BEFORE_UPDATE_SKILL,
     PLAYERHOOK_ON_UPDATE_SKILL,
+    PLAYERHOOK_ON_SET_SKILL,
     PLAYERHOOK_CAN_RESURRECT,
     PLAYERHOOK_ON_CAN_GIVE_LEVEL,
     PLAYERHOOK_ON_SEND_LIST_INVENTORY,
+    PLAYERHOOK_ON_GIVE_REPUTATION,
+    PLAYERHOOK_ON_GET_REPUTATION_PRICE_DISCOUNT,
+    PLAYERHOOK_ON_LEARN_TAXI_NODE,
+    PLAYERHOOK_ON_BEFORE_GET_LEVEL_FOR_XP_GAIN,
+    PLAYERHOOK_ON_AFTER_TAKE_ITEM_FROM_MAIL,
+    PLAYERHOOK_CAN_LEARN_SPELL,
+    PLAYERHOOK_ON_BEFORE_RECEIVE_SPELL_LIST_FROM_TRAINER,
+    PLAYERHOOK_ON_GET_TRAINER_SPELL_STATE,
+    PLAYERHOOK_ON_AFTER_TRAIN_SPELL,
+    PLAYERHOOK_ON_GET_QUEST_MIN_LEVEL,
     PLAYERHOOK_END
 };
 
 class PlayerScript : public ScriptObject
 {
 protected:
-    PlayerScript(const char* name, std::vector<uint16> enabledHooks = std::vector<uint16>());
+    PlayerScript(char const* name, std::vector<uint16> enabledHooks = std::vector<uint16>());
 
 public:
     // Called when a player dies
@@ -252,6 +279,10 @@ public:
     // Called when a player is killed by a creature
     virtual void OnPlayerKilledByCreature(Creature* /*killer*/, Player* /*killed*/) { }
 
+    // Called when a creature dies and a player gets the kill credit (the killer's owner or the loot recipient).
+    // Unlike OnPlayerCreatureKill this also fires for kills by pets, totems and for tapped creatures.
+    virtual void OnPlayerCreatureKillCredit(Player* /*player*/, Creature* /*killed*/) { }
+
     // Called when a player's level changes (right after the level is applied)
     virtual void OnPlayerLevelChanged(Player* /*player*/, uint8 /*oldlevel*/) { }
 
@@ -261,11 +292,15 @@ public:
     // Called when a player's talent points are reset (right before the reset is done)
     virtual void OnPlayerTalentsReset(Player* /*player*/, bool /*noCost*/) { }
 
+    // Called when a player attempts to put a point in a talent.
+    virtual bool OnPlayerCanLearnTalent(Player* /*player*/, TalentEntry const* /*talent*/, uint32 /*rank*/) { return true; }
+
     // Called after a player switches specs using the dual spec system
     virtual void OnPlayerAfterSpecSlotChanged(Player* /*player*/, uint8 /*newSlot*/) { }
 
     // Called for player::update
     virtual void OnPlayerBeforeUpdate(Player* /*player*/, uint32 /*p_time*/) { }
+    virtual void OnPlayerAfterUpdate(Player* /*player*/, uint32 /*p_time*/) { }
     virtual void OnPlayerUpdate(Player* /*player*/, uint32 /*p_time*/) { }
 
     // Called when a player's money is modified (before the modification is done)
@@ -273,6 +308,9 @@ public:
 
     // Called before looted money is added to a player
     virtual void OnPlayerBeforeLootMoney(Player* /*player*/, Loot* /*loot*/) {}
+
+    // Called before loot is sent to a player
+    virtual void OnPlayerBeforeSendLoot(Player* /*player*/, ObjectGuid /*lootGuid*/, Loot* /*loot*/) { }
 
     // Called when a player gains XP (before anything is given)
     virtual void OnPlayerGiveXP(Player* /*player*/, uint32& /*amount*/, Unit* /*victim*/, uint8 /*xpSource*/) { }
@@ -282,6 +320,9 @@ public:
 
     // Called when a player's reputation rank changes (before it is actually changed)
     virtual void OnPlayerReputationRankChange(Player* /*player*/, uint32 /*factionID*/, ReputationRank /*newRank*/, ReputationRank /*olRank*/, bool /*increased*/) { }
+
+    // Called when a player gains Reputation (before anything is given)
+    virtual void OnPlayerGiveReputation(Player* /*player*/, int32 /*factionID*/, float& /*amount*/, ReputationSource /*repSource*/) { }
 
     // Called when a player learned new spell
     virtual void OnPlayerLearnSpell(Player* /*player*/, uint32 /*spellID*/) {}
@@ -299,17 +340,11 @@ public:
     virtual void OnPlayerDuelEnd(Player* /*winner*/, Player* /*loser*/, DuelCompleteType /*type*/) { }
 
     // The following methods are called when a player sends a chat message.
-    virtual void OnPlayerChat(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string& /*msg*/) { }
-
     virtual void OnPlayerBeforeSendChatMessage(Player* /*player*/, uint32& /*type*/, uint32& /*lang*/, std::string& /*msg*/) { }
 
-    virtual void OnPlayerChat(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string& /*msg*/, Player* /*receiver*/) { }
-
-    virtual void OnPlayerChat(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string& /*msg*/, Group* /*group*/) { }
-
-    virtual void OnPlayerChat(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string& /*msg*/, Guild* /*guild*/) { }
-
-    virtual void OnPlayerChat(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string& /*msg*/, Channel* /*channel*/) { }
+    // Called when a player sends a chat message in a language they have not learned.
+    // Return true to let them speak it, e.g. a language a script shows their client as known.
+    [[nodiscard]] virtual bool OnPlayerCanSpeakUnlearnedLanguage(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/) { return false; }
 
     // Both of the below are called on emote opcodes.
     virtual void OnPlayerEmote(Player* /*player*/, uint32 /*emote*/) { }
@@ -330,6 +365,10 @@ public:
 
     // Called when a player logs out.
     virtual void OnPlayerLogout(Player* /*player*/) { }
+
+    // Called before every character of the account is marked offline on logout.
+    // Return false to keep the core from doing so, e.g. when a script holds several characters of one account online.
+    [[nodiscard]] virtual bool OnPlayerCanMarkAccountOffline(ObjectGuid /*guid*/, uint32 /*accountId*/) { return true; }
 
     // Called when a player is created.
     virtual void OnPlayerCreate(Player* /*player*/) { }
@@ -392,7 +431,7 @@ public:
     virtual void OnPlayerGossipSelect(Player* /*player*/, uint32 /*menu_id*/, uint32 /*sender*/, uint32 /*action*/) { }
 
     // Called when a player selects an option in a player gossip window
-    virtual void OnPlayerGossipSelectCode(Player* /*player*/, uint32 /*menu_id*/, uint32 /*sender*/, uint32 /*action*/, const char* /*code*/) { }
+    virtual void OnPlayerGossipSelectCode(Player* /*player*/, uint32 /*menu_id*/, uint32 /*sender*/, uint32 /*action*/, char const* /*code*/) { }
 
     // On player getting charmed
     virtual void OnPlayerBeingCharmed(Player* /*player*/, Unit* /*charmer*/, uint32 /*oldFactionId*/, uint32 /*newFactionId*/) { }
@@ -403,8 +442,14 @@ public:
     // After an item has been moved from inventory
     virtual void OnPlayerAfterMoveItemFromInventory(Player* /*player*/, Item* /*it*/, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) { }
 
+    // After an item has been moved to inventory
+    virtual void OnPlayerAfterMoveItemToInventory(Player* /*player*/, Item* /*it*/, bool /*update*/) { }
+
     // After an item has been equipped
     virtual void OnPlayerEquip(Player* /*player*/, Item* /*it*/, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) { }
+
+    // After an item has been unequipped
+    virtual void OnPlayerUnequip(Player* /*player*/, Item* /*it*/) { }
 
     // After player enters queue for BG
     virtual void OnPlayerJoinBG(Player* /*player*/) { }
@@ -501,6 +546,10 @@ public:
 
     virtual void OnPlayerPetitionShowList(Player* /*player*/, Creature* /*creature*/, uint32& /*CharterEntry*/, uint32& /*CharterDispayID*/, uint32& /*CharterCost*/) { }
 
+    // Called before a petition signature is accepted. alreadySignedByAccount is true when another character
+    // of the same account already signed it, which rejects the signature; scripts may override it.
+    virtual void OnPlayerBeforePetitionSign(Player* /*player*/, ObjectGuid /*petitionGuid*/, bool& /*alreadySignedByAccount*/) { }
+
     virtual void OnPlayerRewardKillRewarder(Player* /*player*/, KillRewarder* /*rewarder*/, bool /*isDungeon*/, float& /*rate*/) { }
 
     [[nodiscard]] virtual bool OnPlayerCanGiveMailRewardAtGiveLevel(Player* /*player*/, uint8 /*level*/) { return true; }
@@ -542,9 +591,9 @@ public:
 
     [[nodiscard]] virtual bool OnPlayerCanAreaExploreAndOutdoor(Player* /*player*/) { return true; }
 
-    virtual void OnPlayerVictimRewardBefore(Player* /*player*/, Player* /*victim*/, uint32& /*killer_title*/, uint32& /*victim_title*/) { }
+    virtual void OnPlayerVictimRewardBefore(Player* /*player*/, Player* /*victim*/, uint32& /*killer_title*/, int32& /*victim_rank*/) { }
 
-    virtual void OnPlayerVictimRewardAfter(Player* /*player*/, Player* /*victim*/, uint32& /*killer_title*/, uint32& /*victim_rank*/, float& /*honor_f*/) { }
+    virtual void OnPlayerVictimRewardAfter(Player* /*player*/, Player* /*victim*/, uint32& /*killer_title*/, int32& /*victim_rank*/, float& /*honor_f*/) { }
 
     virtual void OnPlayerCustomScalingStatValueBefore(Player* /*player*/, ItemTemplate const* /*proto*/, uint8 /*slot*/, bool /*apply*/, uint32& /*CustomScalingStatValue*/) { }
 
@@ -607,7 +656,7 @@ public:
 
     [[nodiscard]] virtual bool OnPlayerNotSetArenaTeamInfoField(Player* /*player*/, uint8 /*slot*/, ArenaTeamInfoType /*type*/, uint32 /*value*/) { return true; } // Whats that?
 
-    [[nodiscard]] virtual bool OnPlayerCanJoinLfg(Player* /*player*/, uint8 /*roles*/, std::set<uint32>& /*dungeons*/, const std::string& /*comment*/) { return true; }
+    [[nodiscard]] virtual bool OnPlayerCanJoinLfg(Player* /*player*/, uint8 /*roles*/, std::set<uint32>& /*dungeons*/, std::string const& /*comment*/) { return true; }
 
     [[nodiscard]] virtual bool OnPlayerCanEnterMap(Player* /*player*/, MapEntry const* /*entry*/, InstanceTemplate const* /*instance*/, MapDifficulty const* /*mapDiff*/, bool /*loginCheck*/) { return true; }
 
@@ -627,7 +676,7 @@ public:
 
     virtual void OnPlayerSetServerSideVisibilityDetect(Player* /*player*/, ServerSideVisibilityType& /*type*/, AccountTypes& /*sec*/) { }
 
-    virtual void OnPlayerResurrect(Player* /*player*/, float /*restore_percent*/, bool /*applySickness*/) { }
+    virtual void OnPlayerResurrect(Player* /*player*/, float /*restore_percent*/, bool& /*applySickness*/) { }
 
     // Called before selecting the graveyard when releasing spirit
     virtual void OnPlayerBeforeChooseGraveyard(Player* /*player*/, TeamId /*teamId*/, bool /*nearCorpse*/, uint32& /*graveyardOverride*/) { }
@@ -730,6 +779,14 @@ public:
     virtual void OnPlayerQuestAbandon(Player* /*player*/, uint32 /*questId*/) { }
 
     /**
+     * @brief This hook called after a player accepts a quest, regardless of quest giver type
+     *
+     * @param player Contains information about the Player
+     * @param quest Contains information about the Quest
+     */
+    virtual void OnPlayerQuestAccept(Player* /*player*/, Quest const* /*quest*/) { }
+
+    /**
      * @brief This hook called before other CanFlyChecks are applied
      *
      * @param player Contains information about the Player
@@ -775,6 +832,7 @@ public:
     virtual bool OnPlayerCanUpdateSkill(Player* /*player*/, uint32 /*skillId*/) { return true; }
     virtual void OnPlayerBeforeUpdateSkill(Player* /*player*/, uint32 /*skillId*/, uint32& /*value*/, uint32 /*max*/, uint32 /*step*/) { }
     virtual void OnPlayerUpdateSkill(Player* /*player*/, uint32 /*skillId*/, uint32 /*value*/, uint32 /*max*/, uint32 /*step*/, uint32 /*newValue*/) { }
+    virtual void OnPlayerSetSkill(Player* /*player*/, uint32 /*skillId*/, uint32 /*value*/, uint32 /*max*/, uint32 /*step*/, uint32 /*newValue*/) { }
 
     /**
      * @brief This hook is called, to avoid player resurrect
@@ -803,6 +861,129 @@ public:
      * @param vendorEntry Entry of the vendor player is interacting with
      */
     virtual void OnPlayerSendListInventory(Player* /*player*/, ObjectGuid /*vendorGuid*/, uint32& /*vendorEntry*/) {}
+
+    /**
+     * @brief This hook is called whenever a player attempts to buy items, repair, take taxis, or learn spells. This then uses this information to call OnPlayerGetReputationPriceDiscoun(Player, FactionTemplateEntry, float)
+     *
+     * @param player Contains information about the Player
+     * @param creature Contains information about the creature involved in the transaction
+     * @param discount Float value of the discount, as a multiplier of the base price
+     */
+    virtual void OnPlayerGetReputationPriceDiscount(Player const* /*player*/, Creature const* /*creature*/, float& /*discount*/) {}
+
+    /**
+     * @brief This hook is called whenever a player attempts to buy items, repair, take taxis, or learn spells. It is also called when continuing along taxis
+     *
+     * @param player Contains information about the Player
+     * @param factionTemplate Contains information about the faction template involved in the transaction. Can be null!
+     * @param discount Float value of the discount, as a multiplier of the base price
+     */
+    virtual void OnPlayerGetReputationPriceDiscount(Player const* /*player*/, FactionTemplateEntry const* /*factionTemplate*/, float& /*discount*/) {}
+
+    /**
+     * @brief This hook is called when a player learns a new flight path node.
+     *
+     * @param player Contains information about the Player
+     * @param nodeId The id of the learned taxi node
+     */
+    virtual void OnPlayerLearnTaxiNode(Player const* /*player*/, uint32 /*nodeId*/) {}
+
+    /**
+     * @brief This hook is called when XP is calculated for the player, and is used to modify the player level used in the XP formulas.
+     *
+     * @param player Contains information about the Player
+     * @param level The level that should be used for XP gain calculations
+     */
+    virtual void OnPlayerBeforeGetLevelForXPGain(Player const* /*player*/, uint8& /*level*/) {}
+
+    /**
+     * @brief This hook is called after a player takes an item out of a mailbox.
+     *
+     * @param player Contains information about the Player
+     * @param item The stack the player ends up holding. When the mail's item merges into an
+     *             existing stack this is that destination stack, not the mail's own copy -- the
+     *             latter is marked ITEM_REMOVED and deleted while the inventory is saved.
+     * @param count Number of items taken
+     */
+    virtual void OnPlayerAfterTakeItemFromMail(Player* /*player*/, Item* /*item*/, uint32 /*count*/) {}
+
+    /**
+     * @brief This hook is called before a player learns a spell, and can cancel the learning.
+     *
+     * It fires late, once its caller has committed: refusing does not undo what that caller already
+     * did. A trainer has taken the money and still reports success, and Player::LearnTalent spends
+     * the point and records the talent anyway -- use OnPlayerCanLearnTalent to stop a talent.
+     *
+     * Player::learnSpell reaches it, and so does a trainer about to cast a wrapper entry (below);
+     * spells written through addSpell do not. Those bypasses include character loading
+     * (_LoadSpells, and the initial class and skill-rewarded spells, which run on every login) and
+     * talent spells from _addTalentAurasAndSpells, reapplied on every dual-spec switch -- so a
+     * refusal in world is undone the next time one of them runs.
+     *
+     * What it sees can be indirect: a trainer entry that wraps other spells (a paladin's Summon
+     * Warhorse) is cast, so the hook sees the entry first and then each wrapped spell as the cast
+     * teaches it. Refusing the entry skips the cast as a whole, and with it whatever else the entry
+     * does: a class mount also steps the Riding skill, which refusing the wrapped spells alone does
+     * not stop. A talent rank arrives only when it lands in the spell book, which most do not -- but
+     * a learn-spell talent still delivers its additional talent spells.
+     *
+     * @param player Contains information about the Player
+     * @param spellId The id of the spell about to be learned, or of the trainer entry about to be cast
+     *
+     * @return true if the player is allowed to learn the spell
+     */
+    [[nodiscard]] virtual bool OnPlayerCanLearnSpell(Player* /*player*/, uint32 /*spellId*/) { return true; }
+
+    /**
+     * @brief This hook is called before a trainer's spell list is sent to a player, and can edit
+     *        the spells the trainer window will display.
+     *
+     * It only changes what is displayed. Whether the trainer teaches a spell is decided by its
+     * state, so one dropped here can still be bought by a client that asks for it directly --
+     * refuse it in OnPlayerGetTrainerSpellState as well to make it stick.
+     *
+     * @param player Contains information about the Player
+     * @param trainer Contains information about the trainer
+     * @param trainerList The list of spells the trainer is about to display to the player
+     */
+    virtual void OnPlayerBeforeReceiveSpellListFromTrainer(Player* /*player*/, Creature* /*trainer*/, WorldPackets::NPC::TrainerList& /*trainerList*/) {}
+
+    /**
+     * @brief This hook is called when a trainer resolves the state of one of its spells for a
+     *        player, and can override it. The state drives both how the spell is displayed and
+     *        whether the trainer will teach it, so an override here keeps the two in step.
+     *
+     * @param player Contains information about the Player
+     * @param trainerId The id of the trainer holding the spell
+     * @param spellId The id of the trainer spell whose state is being resolved
+     * @param state The state the trainer worked out, to be read and overwritten
+     */
+    virtual void OnPlayerGetTrainerSpellState(Player const* /*player*/, uint32 /*trainerId*/, uint32 /*spellId*/, Trainer::SpellState& /*state*/) {}
+
+    /**
+     * @brief This hook is called after a trainer purchase went through, once the money has been
+     *        taken and success reported to the client.
+     *
+     * That does not guarantee the player ended up with the spell: a refused OnPlayerCanLearnSpell,
+     * or a spell already active, leaves the trainer's side done and nothing learned.
+     *
+     * @param player Contains information about the Player
+     * @param trainer Contains information about the trainer
+     * @param spellId The id of the trainer spell that was bought
+     */
+    virtual void OnPlayerAfterTrainSpell(Player* /*player*/, Creature* /*trainer*/, uint32 /*spellId*/) {}
+
+    /**
+     * @brief This hook is called when the minimum level of a quest is checked for a player, and can change it.
+     *
+     * It is used both when the player takes the quest (Player::SatisfyQuestLevel) and when a quest giver decides
+     * whether to offer it (Player::CanSeeStartQuest).
+     *
+     * @param player Contains information about the Player
+     * @param quest Contains information about the Quest
+     * @param minLevel The quest's minimum level (Quest::GetMinLevel), to raise or lower for this player
+     */
+    virtual void OnPlayerGetQuestMinLevel(Player const* /*player*/, Quest const* /*quest*/, uint32& /*minLevel*/) {}
 };
 
 #endif

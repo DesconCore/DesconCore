@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,11 +18,13 @@
 #ifndef DEF_NAXXRAMAS_H
 #define DEF_NAXXRAMAS_H
 
+#include "CreatureAIImpl.h"
+
 #define DataHeader "NAX"
 
 #define NaxxramasScriptName "instance_naxxramas"
 
-enum NaxxramasEncouter
+enum NaxxramasEncounter
 {
     BOSS_PATCHWERK                  = 0,
     BOSS_GROBBULUS                  = 1,
@@ -50,13 +52,14 @@ enum NaxxramasData
     DATA_THADDIUS_BOSS              = 103,
     DATA_RAZUVIOUS_BOSS             = 104,
     DATA_GOTHIK_BOSS                = 105,
-    DATA_BARON_RIVENDARE_BOSS       = 106,
-    DATA_SIR_ZELIEK_BOSS            = 107,
-    DATA_LADY_BLAUMEUX_BOSS         = 108,
-    DATA_THANE_KORTHAZZ_BOSS        = 109,
-    DATA_SAPPHIRON_BOSS             = 110,
-    DATA_KELTHUZAD_BOSS             = 111,
-    DATA_LICH_KING_BOSS             = 112,
+    DATA_HEIGAN_BOSS                = 106,
+    DATA_BARON_RIVENDARE_BOSS       = 107,
+    DATA_SIR_ZELIEK_BOSS            = 108,
+    DATA_LADY_BLAUMEUX_BOSS         = 109,
+    DATA_THANE_KORTHAZZ_BOSS        = 110,
+    DATA_SAPPHIRON_BOSS             = 111,
+    DATA_KELTHUZAD_BOSS             = 112,
+    DATA_LICH_KING_BOSS             = 113,
 
     DATA_LOATHEB_PORTAL             = 200,
     DATA_MAEXXNA_PORTAL             = 201,
@@ -75,17 +78,15 @@ enum NaxxramasData
     DATA_DANCE_FAIL                 = 301,
     DATA_SPORE_KILLED               = 302,
     DATA_FRENZY_REMOVED             = 303,
-    DATA_THADDIUS_INTRO             = 304,
-    DATA_CHARGES_CROSSED            = 305,
-    DATA_HUNDRED_CLUB               = 306,
-    DATA_ABOMINATION_KILLED         = 307,
+    DATA_CHARGES_CROSSED            = 304,
+    DATA_HUNDRED_CLUB               = 305,
+    DATA_ABOMINATION_KILLED         = 306,
 };
 
 enum NaxxramasPersistentData
 {
-    PERSISTENT_DATA_THADDIUS_INTRO   = 0,
-    PERSISTENT_DATA_KELTHUZAD_DIALOG = 1,
-    PERSISTENT_DATA_IMMORTAL_FAIL    = 2,
+    PERSISTENT_DATA_KELTHUZAD_DIALOG = 0,
+    PERSISTENT_DATA_IMMORTAL_FAIL    = 1,
     PERSISTENT_DATA_COUNT
 };
 
@@ -147,6 +148,9 @@ enum NaxxramasGameObjectsDisplayId
 
 enum NaxxramasCreatureId
 {
+    // Anub'Rekhan
+    NPC_CRYPT_GUARD                 = 16573,
+
     // Patchwerk
     NPC_PATCHWERK                   = 16028,
     NPC_PATCHWORK_GOLEM             = 16017,
@@ -169,6 +173,9 @@ enum NaxxramasCreatureId
     // Gothik
     NPC_GOTHIK                      = 16060,
 
+    // Heigan the Unclean
+    NPC_HEIGAN                      = 15936,
+
     // Four horseman
     NPC_BARON_RIVENDARE             = 30549,
     NPC_SIR_ZELIEK                  = 16063,
@@ -183,7 +190,7 @@ enum NaxxramasCreatureId
     NPC_LICH_KING                   = 16980
 };
 
-enum NaxxramasAchievemmentCriteria
+enum NaxxramasAchievementCriteria
 {
     ACHIEV_CRITERIA_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER_10_PLAYER = 7600,  // And They Would All Go Down Together (10 player)
     ACHIEV_CRITERIA_AND_THEY_WOULD_ALL_GO_DOWN_TOGETHER_25_PLAYER = 7601,  // And They Would All Go Down Together (25 player)
@@ -194,8 +201,8 @@ enum NaxxramasAchievemmentCriteria
     ACHIEV_CRITERIA_MOMMA_SAID_KNOCK_YOU_OUT_10_PLAYER            = 7265,  // Momma Said Knock You Out (10 player)
     ACHIEV_CRITERIA_MOMMA_SAID_KNOCK_YOU_OUT_25_PLAYER            = 7549,  // Momma Said Knock You Out (25 player)
 
-    ACHIEV_CRITERIA_SHOKING_10_PLAYER                             = 7604,  // Shocking! (10 player)
-    ACHIEV_CRITERIA_SHOKING_25_PLAYER                             = 7605,  // Shocking! (25 player)
+    ACHIEV_CRITERIA_SHOCKING_10_PLAYER                            = 7604,  // Shocking! (10 player)
+    ACHIEV_CRITERIA_SHOCKING_25_PLAYER                            = 7605,  // Shocking! (25 player)
 
     ACHIEV_CRITERIA_SPORE_LOSER_10_PLAYER                         = 7612,  // Spore Loser (10 player)
     ACHIEV_CRITERIA_SPORE_LOSER_25_PLAYER                         = 7613,  // Spore Loser (25 player)
@@ -209,20 +216,20 @@ enum NaxxramasAchievemmentCriteria
     ACHIEV_CRITERIA_THE_HUNDRED_CLUB_10_PLAYER                    = 7567,  // The Hundred Club (10 player)
     ACHIEV_CRITERIA_THE_HUNDRED_CLUB_25_PLAYER                    = 7568,  // The Hundred Club (25 player)
 
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_ANUB_10_PLAYER              = 7146,  // The Dedicated Few (25 player) - Anub'Rekhan
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_FAERLINA_10_PLAYER          = 7147,  // The Dedicated Few (25 player) - Grand Widow Faerlina
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_MAEXXNA_10_PLAYER           = 7148,  // The Dedicated Few (25 player) - Maexxna
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_PATCHWERK_10_PLAYER         = 7149,  // The Dedicated Few (25 player) - Patchwerk
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GROBBULUS_10_PLAYER         = 7150,  // The Dedicated Few (25 player) - Grobbulus
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GLUTH_10_PLAYER             = 7151,  // The Dedicated Few (25 player) - Gluth
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_THADDIUS_10_PLAYER          = 7152,  // The Dedicated Few (25 player) - Thaddius
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_NOTH_10_PLAYER              = 7153,  // The Dedicated Few (25 player) - Noth the Plaguebringer
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_HEIGAN_10_PLAYER            = 7154,  // The Dedicated Few (25 player) - Heigan the Unclean
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_LOATHEB_10_PLAYER           = 7155,  // The Dedicated Few (25 player) - Loatheb
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_RAZUVIOUS_10_PLAYER         = 7156,  // The Dedicated Few (25 player) - Instructor Razuvious
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GOTHIK_10_PLAYER            = 7157,  // The Dedicated Few (25 player) - Gothik the Harvester
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_SAPPHIRON_10_PLAYER         = 7158,  // The Dedicated Few (25 player) - Sapphiron
-    ACHIEV_CRITERIA_THE_DEDICATED_FEW_KELTHUZAD_10_PLAYER         = 6802,  // The Dedicated Few (25 player) - Kel'Thuzad
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_ANUB_10_PLAYER              = 7146,  // The Dedicated Few (10 player) - Anub'Rekhan
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_FAERLINA_10_PLAYER          = 7147,  // The Dedicated Few (10 player) - Grand Widow Faerlina
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_MAEXXNA_10_PLAYER           = 7148,  // The Dedicated Few (10 player) - Maexxna
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_PATCHWERK_10_PLAYER         = 7149,  // The Dedicated Few (10 player) - Patchwerk
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GROBBULUS_10_PLAYER         = 7150,  // The Dedicated Few (10 player) - Grobbulus
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GLUTH_10_PLAYER             = 7151,  // The Dedicated Few (10 player) - Gluth
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_THADDIUS_10_PLAYER          = 7152,  // The Dedicated Few (10 player) - Thaddius
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_NOTH_10_PLAYER              = 7153,  // The Dedicated Few (10 player) - Noth the Plaguebringer
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_HEIGAN_10_PLAYER            = 7154,  // The Dedicated Few (10 player) - Heigan the Unclean
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_LOATHEB_10_PLAYER           = 7155,  // The Dedicated Few (10 player) - Loatheb
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_RAZUVIOUS_10_PLAYER         = 7156,  // The Dedicated Few (10 player) - Instructor Razuvious
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_GOTHIK_10_PLAYER            = 7157,  // The Dedicated Few (10 player) - Gothik the Harvester
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_SAPPHIRON_10_PLAYER         = 7158,  // The Dedicated Few (10 player) - Sapphiron
+    ACHIEV_CRITERIA_THE_DEDICATED_FEW_KELTHUZAD_10_PLAYER         = 6802,  // The Dedicated Few (10 player) - Kel'Thuzad
 
     ACHIEV_CRITERIA_THE_DEDICATED_FEW_ANUB_25_PLAYER              = 7159,  // The Dedicated Few (25 player) - Anub'Rekhan
     ACHIEV_CRITERIA_THE_DEDICATED_FEW_FAERLINA_25_PLAYER          = 7160,  // The Dedicated Few (25 player) - Grand Widow Faerlina
@@ -293,18 +300,25 @@ enum NaxxramasEvent
     EVENT_KELTHUZAD_LICH_KING_TALK6           = 19
 };
 
-enum NaxxramasMisc
+enum NaxxramasSpells
 {
     SPELL_ERUPTION                  = 29371,
     SPELL_EXPLODE                   = 28433,
-    SPELL_THE_FOUR_HORSEMAN_CREDIT  = 59450,
+    SPELL_THE_FOUR_HORSEMAN_CREDIT  = 59450
+};
 
-    ACTION_SAPPHIRON_BIRTH          = 1,
+enum NaxxramasActions
+{
+    ACTION_SAPPHIRON_BIRTH          = 1
+};
 
-    // Background screams in instance if Thaddius still alive, four of them from 8873 to 8876
+enum NaxxramasSounds
+{
+    // Background screams while Thaddius is alive, consecutive ids from 8873
     SOUND_SCREAM                    = 8873
 };
 
+static constexpr uint8 ThaddiusScreamSoundCount   = 4;
 static constexpr uint8 HeiganEruptSectionCount    = 4;
 static constexpr uint8 HorsemanCount              = 4;
 static constexpr uint8 AbominationKillCountReq    = 18;

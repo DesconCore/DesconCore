@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -37,6 +37,21 @@ bool WorldPackets::Strings::Utf8::Validate(std::string const& value)
 {
     if (!utf8::is_valid(value.begin(), value.end()))
         throw InvalidUtf8ValueException(value);
+
+    return true;
+}
+
+bool WorldPackets::Strings::ValidateUtf8Length(std::string const& value, std::size_t maxCharacters)
+{
+    try
+    {
+        if (static_cast<std::size_t>(utf8::distance(value.begin(), value.end())) > maxCharacters)
+            throw InvalidStringValueException(value);
+    }
+    catch (utf8::exception const&)
+    {
+        throw InvalidUtf8ValueException(value);
+    }
 
     return true;
 }

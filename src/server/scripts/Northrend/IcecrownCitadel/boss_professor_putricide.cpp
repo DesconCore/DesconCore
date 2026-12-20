@@ -1,20 +1,21 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "CombatAI.h"
 #include "CreatureScript.h"
 #include "GridNotifiers.h"
 #include "Group.h"
@@ -133,6 +134,7 @@ enum Events
     EVENT_UNBOUND_PLAGUE,
     EVENT_MALLEABLE_GOO,
     EVENT_CHOKING_GAS_BOMB,
+    EVENT_MUTATED_PLAGUE,
 };
 
 #define EVENT_GROUP_ABILITIES 1
@@ -209,7 +211,7 @@ public:
 
     bool operator()(Unit const* target) const
     {
-        if (!me || !target || !target->IsPlayer() || target == me->GetThreatMgr().GetCurrentVictim())
+        if (!me || !target || !target->IsPlayer() || target == me->GetThreatMgr().GetLastVictim())
             return false;
 
         if (me->IsWithinCombatRange(target, 7.0f))
@@ -352,7 +354,7 @@ public:
         {
             if (summon->GetEntry() != 38308 && summon->GetEntry() != 38309 && (!me->IsInCombat() || me->IsInEvadeMode()))
             {
-                summon->DespawnOrUnsummon(1);
+                summon->DespawnOrUnsummon(1ms);
                 return;
             }
 
@@ -566,14 +568,14 @@ public:
                             {
                                 SpellInfo const* spell = sSpellMgr->GetSpellInfo(SPELL_CREATE_CONCOCTION);
                                 me->CastSpell(me, SPELL_CREATE_CONCOCTION, false);
-                                events.ScheduleEvent(EVENT_PHASE_TRANSITION, sSpellMgr->GetSpellForDifficultyFromSpell(spell, me)->CalcCastTime() + 2250);
+                                events.ScheduleEvent(EVENT_PHASE_TRANSITION, Milliseconds(sSpellMgr->GetSpellForDifficultyFromSpell(spell, me)->CalcCastTime() + 2250));
                                 break;
                             }
                         case 3:
                             {
                                 SpellInfo const* spell = sSpellMgr->GetSpellInfo(SPELL_GUZZLE_POTIONS);
                                 me->CastSpell(me, SPELL_GUZZLE_POTIONS, false);
-                                events.ScheduleEvent(EVENT_PHASE_TRANSITION, sSpellMgr->GetSpellForDifficultyFromSpell(spell, me)->CalcCastTime() + 2250);
+                                events.ScheduleEvent(EVENT_PHASE_TRANSITION, Milliseconds(sSpellMgr->GetSpellForDifficultyFromSpell(spell, me)->CalcCastTime() + 2250));
                                 break;
                             }
                         default:
@@ -611,7 +613,7 @@ public:
                     me->RemoveAurasDueToSpell(SPELL_TEAR_GAS_PERIODIC_TRIGGER);
                     DoCastAOE(SPELL_TEAR_GAS_CANCEL);
                     if (_phase == 3)
-                        summons.DespawnIf(AbominationDespawner(me));
+                        summons.RemoveIf(AbominationDespawner(me));
                     instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_GAS_VARIABLE);
                     instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_OOZE_VARIABLE);
                     break;
@@ -653,6 +655,11 @@ public:
                     me->CastSpell(me, SPELL_CHOKING_GAS_BOMB, false);
                     events.ScheduleEvent(EVENT_CHOKING_GAS_BOMB, 35s, 40s, EVENT_GROUP_ABILITIES);
                     break;
+                case EVENT_MUTATED_PLAGUE:
+                    if (Unit* target = me->GetVictim())
+                        me->CastSpell(target, SPELL_MUTATED_PLAGUE, false);
+                    events.ScheduleEvent(EVENT_MUTATED_PLAGUE, 10s, EVENT_GROUP_ABILITIES);
+                    break;
                 default:
                     break;
             }
@@ -670,8 +677,8 @@ public:
 
         void ChangePhase()
         {
-            uint32 heroicDelay = (IsHeroic() ? 25000 : 0);
-            events.DelayEvents(24000 + heroicDelay, EVENT_GROUP_ABILITIES);
+            Milliseconds heroicDelay = (IsHeroic() ? 25s : 0ms);
+            events.DelayEvents(24s + heroicDelay, EVENT_GROUP_ABILITIES);
             me->AttackStop();
             if (!IsHeroic())
             {
@@ -715,12 +722,13 @@ public:
             {
                 case 1:
                     _phase = 2;
-                    events.ScheduleEvent(EVENT_MALLEABLE_GOO, urand(25000, 28000) + heroicDelay, EVENT_GROUP_ABILITIES);
-                    events.ScheduleEvent(EVENT_CHOKING_GAS_BOMB, urand(35000, 40000) + heroicDelay, EVENT_GROUP_ABILITIES);
+                    events.ScheduleEvent(EVENT_MALLEABLE_GOO, randtime(25s, 28s) + heroicDelay, EVENT_GROUP_ABILITIES);
+                    events.ScheduleEvent(EVENT_CHOKING_GAS_BOMB, randtime(35s, 40s) + heroicDelay, EVENT_GROUP_ABILITIES);
                     break;
                 case 2:
                     _phase = 3;
                     events.CancelEvent(EVENT_UNSTABLE_EXPERIMENT);
+                    events.ScheduleEvent(EVENT_MUTATED_PLAGUE, 10s, EVENT_GROUP_ABILITIES);
                     break;
                 default:
                     break;
@@ -745,7 +753,7 @@ public:
 
     ObjectGuid targetGUID;
 
-    void SetGUID(ObjectGuid guid, int32 type) override
+    void SetGUID(ObjectGuid const& guid, int32 type) override
     {
         if (type == -1)
             targetGUID = guid;
@@ -754,10 +762,10 @@ public:
     void IsSummonedBy(WorldObject* /*summoner*/) override
     {
         if (InstanceScript* instance = me->GetInstanceScript())
-            if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
             {
                 if (!professor->IsInCombat())
-                    me->DespawnOrUnsummon(1);
+                    me->DespawnOrUnsummon(1ms);
                 else
                     professor->AI()->JustSummoned(me);
             }
@@ -855,21 +863,52 @@ public:
     {
         npc_gas_cloudAI(Creature* creature) : npc_putricide_oozeAI(creature, SPELL_EXPUNGED_GAS)
         {
-            _newTargetSelectTimer = 0;
         }
 
         void CastMainSpell() override
         {
             me->CastCustomSpell(SPELL_GASEOUS_BLOAT, SPELLVALUE_AURA_STACK, 10, me, false);
         }
-
-    private:
-        uint32 _newTargetSelectTimer;
     };
 
     CreatureAI* GetAI(Creature* creature) const override
     {
         return GetIcecrownCitadelAI<npc_gas_cloudAI>(creature);
+    }
+};
+
+// Right-clicking a target while driving sends the pet attack command, which sets the victim through
+// AttackStart. VehicleAI has no melee, so deliver the swings here.
+struct npc_putricide_mutated_abomination : public VehicleAI
+{
+    explicit npc_putricide_mutated_abomination(Creature* creature) : VehicleAI(creature) { }
+
+    void AttackStart(Unit* victim) override
+    {
+        // no MoveChase, movement stays with the driver
+        if (victim)
+            me->Attack(victim, true);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        VehicleAI::UpdateAI(diff);
+
+        Unit* victim = me->GetVictim();
+        if (!victim)
+            return;
+
+        if (!me->GetCharmer() || !me->IsValidAttackTarget(victim))
+        {
+            me->AttackStop();
+            return;
+        }
+
+        // driven vehicles don't auto-face, so gate swings like player melee does
+        if (!me->IsWithinBoundaryRadius(victim) && !me->HasInArc(2 * float(M_PI) / 3, victim))
+            return;
+
+        DoMeleeAttackIfReady();
     }
 };
 
@@ -1012,21 +1051,41 @@ class spell_putricide_gaseous_bloat_aura : public AuraScript
 
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_GASEOUS_BLOAT });
+        return ValidateSpellInfo({ SPELL_GASEOUS_BLOAT, SPELL_EXPUNGED_GAS });
     }
 
     void HandleExtraEffect(AuraEffect const* /*aurEff*/)
     {
-        Unit* target = GetTarget();
-        target->RemoveAuraFromStack(GetSpellInfo()->Id, GetCasterGUID());
-        /*if (!target->HasAura(GetId()))
-            if (Unit* caster = GetCaster())
-                caster->CastCustomSpell(SPELL_GASEOUS_BLOAT, SPELLVALUE_AURA_STACK, 10, caster, false);*/
+        // every tick burns one stack, so the debuff decays over 10 ticks if the cloud never reaches its target
+        GetTarget()->RemoveAuraFromStack(GetSpellInfo()->Id, GetCasterGUID());
+    }
+
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        // only the Gas Cloud that channelled this Gaseous Bloat detonates on contact
+        return eventInfo.GetActor() && eventInfo.GetActor()->GetGUID() == GetCasterGUID();
+    }
+
+    void HandleProc(ProcEventInfo& eventInfo)
+    {
+        // the raid eats the whole remaining DoT, not just one tick: the periodic amount is already
+        // perStack * remaining stacks and carries the difficulty scaling, so the sum of what is left
+        // is amount * (stacks + 1) / 2. Both reads have to happen before the bloat is removed.
+        AuraEffect const* bloat = GetEffect(EFFECT_0);
+        uint8 const stacks = GetStackAmount();
+        int32 const damage = bloat ? bloat->GetAmount() * (stacks + 1) / 2 : 0;
+
+        // the bloat is consumed by the detonation, just like the Volatile Ooze's adhesive
+        GetTarget()->RemoveAurasDueToSpell(GetId(), GetCasterGUID(), 0, AURA_REMOVE_BY_ENEMY_SPELL);
+
+        eventInfo.GetActor()->CastCustomSpell(SPELL_EXPUNGED_GAS, SPELLVALUE_BASE_POINT0, damage, nullptr, true);
     }
 
     void Register() override
     {
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_putricide_gaseous_bloat_aura::HandleExtraEffect, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE);
+        DoCheckProc += AuraCheckProcFn(spell_putricide_gaseous_bloat_aura::CheckProc);
+        OnProc += AuraProcFn(spell_putricide_gaseous_bloat_aura::HandleProc);
     }
 };
 
@@ -1056,7 +1115,7 @@ class spell_putricide_ooze_channel : public SpellScript
         if (targets.empty())
         {
             FinishCast(SPELL_FAILED_NO_VALID_TARGETS);
-            GetCaster()->ToCreature()->DespawnOrUnsummon(1);    // despawn next update
+            GetCaster()->ToCreature()->DespawnOrUnsummon(1ms);    // despawn next update
             return;
         }
 
@@ -1198,7 +1257,7 @@ class spell_putricide_unbound_plague : public SpellScript
 
         if (!GetHitUnit()->HasAura(plagueId))
         {
-            if (Creature* professor = ObjectAccessor::GetCreature(*GetCaster(), instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
             {
                 if (Aura* oldPlague = GetCaster()->GetAura(plagueId, professor->GetGUID()))
                 {
@@ -1294,7 +1353,7 @@ class spell_putricide_mutation_init : public SpellScript
         if (!instance)
             return SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
 
-        Creature* professor = ObjectAccessor::GetCreature(*GetExplTargetUnit(), instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE));
+        Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE);
         if (!professor)
             return SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
 
@@ -1382,7 +1441,7 @@ class spell_putricide_mutated_transformation : public SpellScript
         if (!instance)
             return;
 
-        Creature* putricide = ObjectAccessor::GetCreature(*caster, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE));
+        Creature* putricide = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE);
         if (!putricide)
             return;
 
@@ -1487,14 +1546,14 @@ class spell_putricide_eat_ooze : public SpellScript
 
         if (Aura* grow = target->GetAura(uint32(GetEffectValue())))
         {
-            if (grow->GetStackAmount() <= 4)
+            if (grow->GetStackAmount() <= 3)
             {
                 target->RemoveAurasDueToSpell(SPELL_GROW_STACKER);
                 target->RemoveAura(grow);
-                target->DespawnOrUnsummon(1);
+                target->DespawnOrUnsummon(1ms);
             }
             else
-                grow->ModStackAmount(-4);
+                grow->ModStackAmount(-3);
         }
     }
 
@@ -1522,11 +1581,38 @@ class spell_putricide_regurgitated_ooze : public SpellScript
     }
 };
 
+// 71770 - Ooze Tank Protection
+class spell_putricide_ooze_tank_protection : public AuraScript
+{
+    PrepareAuraScript(spell_putricide_ooze_tank_protection);
+
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ spellInfo->Effects[EFFECT_0].TriggerSpell, spellInfo->Effects[EFFECT_1].TriggerSpell });
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
+    {
+        PreventDefaultAction();
+
+        Unit* actionTarget = eventInfo.GetActionTarget();
+        actionTarget->CastSpell(nullptr, GetSpellInfo()->Effects[aurEff->GetEffIndex()].TriggerSpell, true, nullptr, aurEff);
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_putricide_ooze_tank_protection::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+        OnEffectProc += AuraEffectProcFn(spell_putricide_ooze_tank_protection::HandleProc, EFFECT_1, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
 void AddSC_boss_professor_putricide()
 {
     new boss_professor_putricide();
     new npc_volatile_ooze();
     new npc_gas_cloud();
+    RegisterIcecrownCitadelCreatureAI(npc_putricide_mutated_abomination);
+    RegisterSpellScript(spell_putricide_ooze_tank_protection);
     RegisterSpellScript(spell_putricide_slime_puddle);
     RegisterSpellScript(spell_putricide_slime_puddle_spawn);
     RegisterSpellScript(spell_putricide_grow_stacker_aura);

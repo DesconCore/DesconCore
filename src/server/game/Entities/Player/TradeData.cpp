@@ -1,31 +1,33 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "TradeData.h"
+#include "Item.h"
 #include "Player.h"
 #include "WorldSession.h"
 
 TradeData* TradeData::GetTraderData() const
 {
-    return m_trader->GetTradeData();
+    return _trader->GetTradeData();
 }
 
 Item* TradeData::GetItem(TradeSlots slot) const
 {
-    return m_items[slot] ? m_player->GetItemByGuid(m_items[slot]) : nullptr;
+    return m_items[slot] ? _player->GetItemByGuid(m_items[slot]) : nullptr;
 }
 
 bool TradeData::HasItem(ObjectGuid itemGuid) const
@@ -48,7 +50,7 @@ TradeSlots TradeData::GetTradeSlotForItem(ObjectGuid itemGuid) const
 
 Item* TradeData::GetSpellCastItem() const
 {
-    return m_spellCastItem ? m_player->GetItemByGuid(m_spellCastItem) : nullptr;
+    return m_spellCastItem ? _player->GetItemByGuid(m_spellCastItem) : nullptr;
 }
 
 void TradeData::SetItem(TradeSlots slot, Item* item)
@@ -63,6 +65,7 @@ void TradeData::SetItem(TradeSlots slot, Item* item)
     SetAccepted(false);
     GetTraderData()->SetAccepted(false);
 
+    ++_serverStateIndex;
     Update();
 
     // need remove possible trader spell applied to changed item
@@ -86,46 +89,102 @@ void TradeData::SetSpell(uint32 spell_id, Item* castItem /*= nullptr*/)
     SetAccepted(false);
     GetTraderData()->SetAccepted(false);
 
+    ++_serverStateIndex;
     Update(true);                                           // send spell info to item owner
     Update(false);                                          // send spell info to caster self
 }
 
 void TradeData::SetMoney(uint32 money)
 {
-    if (m_money == money)
+    if (_money == money)
         return;
 
-    if (!m_player->HasEnoughMoney(money))
+    if (!_player->HasEnoughMoney(money))
     {
-        m_player->GetSession()->SendTradeStatus(TRADE_STATUS_BUSY);
+        TradeStatusInfo info;
+        info.Status = TRADE_STATUS_CLOSE_WINDOW;
+        info.Result = EQUIP_ERR_NOT_ENOUGH_MONEY;
+        _player->GetSession()->SendTradeStatus(info);
         return;
     }
 
-    m_money = money;
+    _money = money;
 
     SetAccepted(false);
     GetTraderData()->SetAccepted(false);
 
+    ++_serverStateIndex;
     Update(true);
 }
 
 void TradeData::Update(bool forTarget /*= true*/)
 {
     if (forTarget)
-        m_trader->GetSession()->SendUpdateTrade(true);      // player state for trader
+        _trader->GetSession()->SendUpdateTrade(true);      // player state for trader
     else
-        m_player->GetSession()->SendUpdateTrade(false);     // player state for player
+        _player->GetSession()->SendUpdateTrade(false);     // player state for player
 }
 
-void TradeData::SetAccepted(bool state, bool crosssend /*= false*/)
+void TradeData::SetAccepted(bool state, bool forTrader /*= false*/)
 {
-    m_accepted = state;
+    _accepted = state;
 
     if (!state)
     {
-        if (crosssend)
-            m_trader->GetSession()->SendTradeStatus(TRADE_STATUS_BACK_TO_TRADE);
+        TradeStatusInfo info;
+        info.Status = TRADE_STATUS_BACK_TO_TRADE;
+        if (forTrader)
+            _trader->GetSession()->SendTradeStatus(info);
         else
-            m_player->GetSession()->SendTradeStatus(TRADE_STATUS_BACK_TO_TRADE);
+            _player->GetSession()->SendTradeStatus(info);
     }
+}
+
+void TradeData::RecordSentSlot(TradeSlots slot, Item const* item)
+{
+    if (slot < 0 || slot >= TRADE_SLOT_COUNT)
+        return;
+
+    _sentSlots[slot] = item ? SentSlot{ item->GetEntry(), item->GetCount() } : SentSlot{};
+}
+
+bool TradeData::HasSentOfferChanged() const
+{
+    for (uint8 i = 0; i < TRADE_SLOT_COUNT; ++i)
+    {
+        Item const* item = GetItem(TradeSlots(i));
+        uint32 entry = item ? item->GetEntry() : 0;
+        uint32 count = item ? item->GetCount() : 0;
+        if (_sentSlots[i].Entry != entry || _sentSlots[i].Count != count)
+            return true;
+    }
+
+    return false;
+}
+
+bool TradeData::ClearMissingItems()
+{
+    bool anyCleared = false;
+    bool traderSpellCleared = false;
+    for (uint8 i = 0; i < TRADE_SLOT_COUNT; ++i)
+    {
+        if (m_items[i] && !GetItem(TradeSlots(i)))
+        {
+            m_items[i].Clear();
+            anyCleared = true;
+            if (i == TRADE_SLOT_NONTRADED)
+            {
+                if (TradeData* traderData = GetTraderData(); traderData && traderData->GetSpell())
+                {
+                    traderData->ClearSpell();
+                    traderSpellCleared = true;
+                }
+            }
+        }
+    }
+
+    if (anyCleared && m_spell)
+        ClearSpell();
+
+    return traderSpellCleared;
 }

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -32,6 +32,7 @@ enum WorldDatabaseStatements : uint32
     WORLD_DEL_CRELINKED_RESPAWN,
     WORLD_REP_CREATURE_LINKED_RESPAWN,
     WORLD_SEL_CREATURE_TEXT,
+    WORLD_SEL_CREATURE_TEXT_OPTIONS,
     WORLD_SEL_SMART_SCRIPTS,
     WORLD_SEL_SMARTAI_WP,
     WORLD_DEL_GAMEOBJECT,
@@ -55,7 +56,7 @@ enum WorldDatabaseStatements : uint32
     WORLD_UPD_WAYPOINT_DATA_POINT,
     WORLD_UPD_WAYPOINT_DATA_POSITION,
     WORLD_UPD_WAYPOINT_DATA_WPGUID,
-    WORLD_UPD_WAYPOINT_DATA_ALL_WPGUID,
+    WORLD_UPD_WAYPOINT_DATA_BY_WPGUID,
     WORLD_SEL_WAYPOINT_DATA_MAX_ID,
     WORLD_SEL_WAYPOINT_DATA_BY_ID,
     WORLD_SEL_WAYPOINT_DATA_POS_BY_ID,
@@ -65,7 +66,6 @@ enum WorldDatabaseStatements : uint32
     WORLD_SEL_WAYPOINT_DATA_ALL_BY_WPGUID,
     WORLD_SEL_WAYPOINT_DATA_MAX_POINT,
     WORLD_SEL_WAYPOINT_DATA_BY_POS,
-    WORLD_SEL_WAYPOINT_DATA_WPGUID_BY_ID,
     WORLD_SEL_WAYPOINT_DATA_ACTION,
     WORLD_SEL_WAYPOINT_SCRIPTS_MAX_ID,
     WORLD_UPD_CREATURE_ADDON_PATH,
@@ -81,6 +81,9 @@ enum WorldDatabaseStatements : uint32
     WORLD_UPD_WAYPOINT_SCRIPT_O,
     WORLD_SEL_WAYPOINT_SCRIPT_ID_BY_GUID,
     WORLD_DEL_CREATURE,
+    WORLD_DEL_SPAWN_ENTRY,
+    WORLD_SEL_SPAWN_ENTRY_BY_TYPE,
+    WORLD_SEL_SPAWN_ENTRY_BY_SPAWN,
     WORLD_SEL_COMMANDS,
     WORLD_SEL_CREATURE_TEMPLATE,
     WORLD_SEL_WAYPOINT_SCRIPT_BY_ID,
@@ -104,7 +107,6 @@ enum WorldDatabaseStatements : uint32
     WORLD_SEL_GAME_EVENT_BATTLEGROUND_DATA,
     WORLD_SEL_GAME_EVENT_POOL_DATA,
     WORLD_SEL_GAME_EVENT_ARENA_SEASON,
-    WORLD_SEL_GAME_EVENT_HOLIDAY_DATES,
     WORLD_DEL_GAME_EVENT_CREATURE,
     WORLD_DEL_GAME_EVENT_MODEL_EQUIP,
     WORLD_SEL_GAME_EVENT_NPC_VENDOR,
@@ -117,6 +119,12 @@ enum WorldDatabaseStatements : uint32
     WORLD_SEL_REQ_XP,
     WORLD_INS_GAMEOBJECT_ADDON,
     WORLD_UPD_VERSION,
+    WORLD_DEL_SPAWNGROUP_MEMBER,
+    WORLD_UPD_BATTLEGROUND_TEMPLATE_MIN_PLAYERS,
+    WORLD_UPD_BATTLEGROUND_TEMPLATE_MAX_PLAYERS,
+    WORLD_UPD_BATTLEGROUND_TEMPLATE_MIN_LEVEL,
+    WORLD_UPD_BATTLEGROUND_TEMPLATE_MAX_LEVEL,
+    WORLD_UPD_BATTLEGROUND_TEMPLATE_WEIGHT,
 
     MAX_WORLDDATABASE_STATEMENTS
 };

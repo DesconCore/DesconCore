@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -21,9 +21,10 @@
 #include "Log.h"
 #include "MessageBuffer.h"
 #include <atomic>
-#include <boost/asio.hpp>
+#include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
-#include <functional>
+#include <chrono>
+#include <cstddef>
 #include <memory>
 #include <queue>
 #include <type_traits>
@@ -34,6 +35,23 @@ using boost::asio::ip::tcp;
 #ifdef BOOST_ASIO_HAS_IOCP
 #define AC_SOCKET_USE_IOCP
 #endif
+
+// Specialize boost socket for io_context executor instead of type-erased any_io_executor
+// This avoids the type-erasure overhead of any_io_executor
+using IoContextTcpSocket = boost::asio::basic_stream_socket<boost::asio::ip::tcp, boost::asio::io_context::executor_type>;
+
+enum class SocketReadCallbackResult
+{
+    KeepReading,
+    Stop
+};
+
+enum class SocketState : uint8
+{
+    Open = 0,
+    Closing = 1,
+    Closed = 2
+};
 
 enum ProxyHeaderReadingState {
     PROXY_HEADER_READING_STATE_NOT_STARTED,
@@ -51,16 +69,18 @@ template<class T>
 class Socket : public std::enable_shared_from_this<T>
 {
 public:
-    explicit Socket(tcp::socket&& socket) : _socket(std::move(socket)), _remoteAddress(_socket.remote_endpoint().address()),
-        _remotePort(_socket.remote_endpoint().port()), _readBuffer(), _closed(false), _closing(false), _isWritingAsync(false),
-        _proxyHeaderReadingState(PROXY_HEADER_READING_STATE_NOT_STARTED)
+    static constexpr std::size_t DEFAULT_MAX_WRITE_QUEUE_BYTES = 16 * 1024 * 1024;
+
+    explicit Socket(IoContextTcpSocket&& socket) : _socket(std::move(socket)), _remoteAddress(_socket.remote_endpoint().address()),
+        _remotePort(_socket.remote_endpoint().port()), _readBuffer(), _state(SocketState::Open), _isWritingAsync(false),
+        _proxyHeaderReadingState(PROXY_HEADER_READING_STATE_NOT_STARTED), _connectTime(std::chrono::steady_clock::now())
     {
         _readBuffer.Resize(READ_BLOCK_SIZE);
     }
 
     virtual ~Socket()
     {
-        _closed = true;
+        _state = SocketState::Closed;
         boost::system::error_code error;
         _socket.close(error);
     }
@@ -69,19 +89,41 @@ public:
 
     virtual bool Update()
     {
-        if (_closed)
+        SocketState state = _state.load();
+        if (state == SocketState::Closed)
         {
+            Cancel();
             return false;
         }
 
 #ifndef AC_SOCKET_USE_IOCP
-        if (_isWritingAsync || (_writeQueue.empty() && !_closing))
+        if (_isWritingAsync || (_writeQueue.empty() && state != SocketState::Closing))
         {
             return true;
         }
 
+        if (_writeQueue.empty() && state == SocketState::Closing)
+        {
+            CloseSocket();
+            Cancel();
+            return false;
+        }
+
         for (; HandleQueue();)
             ;
+
+        if (IsClosed())
+        {
+            Cancel();
+            return false;
+        }
+#else
+        if (!_isWritingAsync && _writeQueue.empty() && state == SocketState::Closing)
+        {
+            CloseSocket();
+            Cancel();
+            return false;
+        }
 #endif
 
         return true;
@@ -141,7 +183,23 @@ public:
 
     void QueuePacket(MessageBuffer&& buffer)
     {
+        if (IsClosed())
+            return;
+
+        std::size_t const activeSize = buffer.GetActiveSize();
+        std::size_t const queuedBytes = _writeQueueBytes.load(std::memory_order_relaxed);
+        if (_maxWriteQueueBytes > 0 &&
+            (queuedBytes > _maxWriteQueueBytes || activeSize > _maxWriteQueueBytes - queuedBytes))
+        {
+            LOG_ERROR("network",
+                "Socket::QueuePacket: closing connection {} because write queue exceeded limit ({} + {} > {} bytes)",
+                GetRemoteIpAddress().to_string(), queuedBytes, activeSize, _maxWriteQueueBytes);
+            CloseSocket();
+            return;
+        }
+
         _writeQueue.push(std::move(buffer));
+        _writeQueueBytes.fetch_add(activeSize, std::memory_order_relaxed);
 
 #ifdef AC_SOCKET_USE_IOCP
         AsyncProcessQueue();
@@ -150,12 +208,38 @@ public:
 
     [[nodiscard]] ProxyHeaderReadingState GetProxyHeaderReadingState() const { return _proxyHeaderReadingState; }
 
-    [[nodiscard]] bool IsOpen() const { return !_closed && !_closing; }
+    [[nodiscard]] bool IsOpen() const { return _state.load() == SocketState::Open; }
+    [[nodiscard]] bool IsClosed() const { return _state.load() == SocketState::Closed; }
+
+    [[nodiscard]] std::size_t GetWriteQueueBytes() const { return _writeQueueBytes.load(std::memory_order_relaxed); }
+    void SetMaxWriteQueueBytes(std::size_t maxWriteQueueBytes) { _maxWriteQueueBytes = maxWriteQueueBytes; }
+
+    void SetPreAuthTimeout(std::chrono::milliseconds timeout) { _preAuthTimeout = timeout; }
+
+    [[nodiscard]] bool IsPreAuthTimedOut(
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const
+    {
+        return _preAuthTimeout.count() > 0 &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - _connectTime) >= _preAuthTimeout;
+    }
+
+    /// Cancels pending async socket operations. Must only be called on the socket's network thread.
+    void Cancel()
+    {
+        boost::system::error_code error;
+        _socket.cancel(error);
+    }
 
     void CloseSocket()
     {
-        if (_closed.exchange(true))
-            return;
+        SocketState expected = SocketState::Open;
+        if (!_state.compare_exchange_strong(expected, SocketState::Closed))
+        {
+            // If it was Closing, try to transition to Closed
+            expected = SocketState::Closing;
+            if (!_state.compare_exchange_strong(expected, SocketState::Closed))
+                return; // Already closed
+        }
 
         boost::system::error_code shutdownError;
         _socket.shutdown(boost::asio::socket_base::shutdown_send, shutdownError);
@@ -168,13 +252,17 @@ public:
     }
 
     /// Marks the socket for closing after write buffer becomes empty
-    void DelayedCloseSocket() { _closing = true; }
+    void DelayedCloseSocket()
+    {
+        SocketState expected = SocketState::Open;
+        _state.compare_exchange_strong(expected, SocketState::Closing);
+    }
 
     MessageBuffer& GetReadBuffer() { return _readBuffer; }
 
 protected:
     virtual void OnClose() { }
-    virtual void ReadHandler() = 0;
+    virtual SocketReadCallbackResult ReadHandler() = 0;
 
     bool AsyncProcessQueue()
     {
@@ -188,8 +276,10 @@ protected:
         _socket.async_write_some(boost::asio::buffer(buffer.GetReadPointer(), buffer.GetActiveSize()), std::bind(&Socket<T>::WriteHandler,
             this->shared_from_this(), std::placeholders::_1, std::placeholders::_2));
 #else
-        _socket.async_write_some(boost::asio::null_buffers(), std::bind(&Socket<T>::WriteHandlerWrapper,
-            this->shared_from_this(), std::placeholders::_1, std::placeholders::_2));
+        _socket.async_wait(boost::asio::socket_base::wait_write, [self = this->shared_from_this()](boost::system::error_code error)
+        {
+            self->WriteHandlerWrapper(error, 0);
+        });
 #endif
         return false;
     }
@@ -213,8 +303,12 @@ private:
             return;
         }
 
+        if (!IsOpen())
+            return;
+
         _readBuffer.WriteCompleted(transferredBytes);
-        ReadHandler();
+        if (ReadHandler() == SocketReadCallbackResult::KeepReading)
+            AsyncRead();
     }
 
     // ProxyReadHeaderHandler reads Proxy Protocol v2 header (v1 is not supported).
@@ -226,6 +320,9 @@ private:
             CloseSocket();
             return;
         }
+
+        if (!IsOpen())
+            return;
 
         _readBuffer.WriteCompleted(transferredBytes);
 
@@ -336,13 +433,14 @@ private:
         {
             _isWritingAsync = false;
             _writeQueue.front().ReadCompleted(transferedBytes);
+            _writeQueueBytes.fetch_sub(transferedBytes, std::memory_order_relaxed);
 
             if (!_writeQueue.front().GetActiveSize())
                 _writeQueue.pop();
 
             if (!_writeQueue.empty())
                 AsyncProcessQueue();
-            else if (_closing)
+            else if (_state.load() == SocketState::Closing)
                 CloseSocket();
         }
         else
@@ -354,7 +452,8 @@ private:
     void WriteHandlerWrapper(boost::system::error_code /*error*/, std::size_t /*transferedBytes*/)
     {
         _isWritingAsync = false;
-        HandleQueue();
+        if (!IsClosed())
+            HandleQueue();
     }
 
     bool HandleQueue()
@@ -376,9 +475,10 @@ private:
                 return AsyncProcessQueue();
             }
 
+            _writeQueueBytes.fetch_sub(bytesToSend, std::memory_order_relaxed);
             _writeQueue.pop();
 
-            if (_closing && _writeQueue.empty())
+            if (_state.load() == SocketState::Closing && _writeQueue.empty())
             {
                 CloseSocket();
             }
@@ -387,9 +487,10 @@ private:
         }
         else if (bytesSent == 0)
         {
+            _writeQueueBytes.fetch_sub(bytesToSend, std::memory_order_relaxed);
             _writeQueue.pop();
 
-            if (_closing && _writeQueue.empty())
+            if (_state.load() == SocketState::Closing && _writeQueue.empty())
             {
                 CloseSocket();
             }
@@ -399,12 +500,14 @@ private:
         else if (bytesSent < bytesToSend) // now n > 0
         {
             queuedMessage.ReadCompleted(bytesSent);
+            _writeQueueBytes.fetch_sub(bytesSent, std::memory_order_relaxed);
             return AsyncProcessQueue();
         }
 
+        _writeQueueBytes.fetch_sub(bytesToSend, std::memory_order_relaxed);
         _writeQueue.pop();
 
-        if (_closing && _writeQueue.empty())
+        if (_state.load() == SocketState::Closing && _writeQueue.empty())
         {
             CloseSocket();
         }
@@ -413,20 +516,23 @@ private:
     }
 #endif
 
-    tcp::socket _socket;
+    IoContextTcpSocket _socket;
 
     boost::asio::ip::address _remoteAddress;
     uint16 _remotePort;
 
     MessageBuffer _readBuffer;
     std::queue<MessageBuffer> _writeQueue;
+    std::atomic<std::size_t> _writeQueueBytes{0};
+    std::size_t _maxWriteQueueBytes{DEFAULT_MAX_WRITE_QUEUE_BYTES};
 
-    std::atomic<bool> _closed;
-    std::atomic<bool> _closing;
+    std::atomic<SocketState> _state;
 
     bool _isWritingAsync;
 
     ProxyHeaderReadingState _proxyHeaderReadingState;
+    std::chrono::steady_clock::time_point _connectTime;
+    std::chrono::milliseconds _preAuthTimeout{0};
 };
 
 #endif // __SOCKET_H__

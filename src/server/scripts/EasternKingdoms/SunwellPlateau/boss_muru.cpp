@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -217,10 +217,18 @@ struct npc_dark_fiend : public ScriptedAI
 
             if (target)
             {
+                // Clear zone-in threat so the target is the victim now; ignore modifiers and redirects.
+                me->GetThreatMgr().ClearAllThreat();
+                me->GetThreatMgr().AddThreat(target, 100000.0f, nullptr, true, true);
                 AttackStart(target);
-                me->AddThreat(target, 100000.0f);
             }
         }, 1s, 2s);
+    }
+
+    // No target left (e.g. it feigned death): despawn instead of walking home and resetting.
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    {
+        me->DespawnOrUnsummon();
     }
 
     void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damagetype*/, SpellSchoolMask /*schoolMask*/) override
@@ -274,7 +282,7 @@ struct npc_singularity : public NullCreatureAI
 
     void Reset() override
     {
-        me->DespawnOrUnsummon(18000);
+        me->DespawnOrUnsummon(18s);
 
         me->m_Events.AddEventAtOffset([&] {
             DoCastSelf(SPELL_BLACK_HOLE_SUMMON_VISUAL, true);
@@ -434,8 +442,7 @@ class spell_entropius_black_hole_effect : public SpellScript
         float targetX = baseX + maxDist * cos(angle);
         float targetY = baseY + maxDist * sin(angle);
         float hitX, hitY, hitZ;
-        if (VMAP::VMapFactory::createOrGetVMapMgr()->GetObjectHitPos(
-                unit->GetMapId(),
+        if (unit->GetMap()->GetMapCollisionData().GetStaticTree().GetObjectHitPos(
                 baseX, baseY, z,
                 targetX, targetY, z,
                 hitX, hitY, hitZ,

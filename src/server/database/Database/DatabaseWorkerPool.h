@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -214,6 +214,12 @@ public:
     }
 
     [[nodiscard]] std::size_t QueueSize() const;
+
+    //! Test-only: initializes prepared statement parameter capacities without opening a DB connection.
+    void InitPreparedStatementSizesForTest(std::size_t count, uint8 paramCapacity = 32);
+
+    //! Test-only: pops and returns the next queued operation (caller owns and must delete it), or nullptr if empty.
+    [[nodiscard]] SQLOperation* PopQueuedOperationForTest();
 
 private:
     uint32 OpenConnections(InternalIndex type, uint8 numConnections);

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -24,6 +24,7 @@
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "ObjectMgr.h"
+#include "PassiveAI.h"
 #include "ScriptedCreature.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -33,7 +34,6 @@
 #include "Vehicle.h"
 #include "Weather.h"
 #include "icecrown_citadel.h"
-#include "PassiveAI.h"
 
 enum Texts
 {
@@ -187,14 +187,6 @@ enum Spells
     SPELL_ENRAGE                        = 72143,
     SPELL_FRENZY                        = 28747,
 };
-
-#define NECROTIC_PLAGUE_LK   RAID_MODE<uint32>(70337, 73912, 73913, 73914)
-#define NECROTIC_PLAGUE_PLR  RAID_MODE<uint32>(70338, 73785, 73786, 73787)
-#define REMORSELESS_WINTER_1 RAID_MODE<uint32>(68981, 74270, 74271, 74272)
-#define REMORSELESS_WINTER_2 RAID_MODE<uint32>(72259, 74273, 74274, 74275)
-#define SUMMON_VALKYR        RAID_MODE<uint32>(69037, 74361, 69037, 74361)
-//#define HARVEST_SOUL         RAID_MODE<uint32>(68980, 74325, 74296, 74297)
-#define HARVESTED_SOUL_BUFF  RAID_MODE<uint32>(72679, 74318, 74319, 74320)
 
 enum Events
 {
@@ -362,9 +354,14 @@ enum MiscData
 #define DATA_PLAGUE_STACK 70337
 #define DATA_VILE 45814622
 
+bool IsValidPlatformPosition(Position const& pos)
+{
+    return pos.GetExactDist2dSq(&CenterPosition) < 90.0f * 90.0f && pos.GetPositionZ() > 840.0f && pos.GetPositionZ() < 875.0f;
+}
+
 bool IsValidPlatformTarget(Unit const* target)
 {
-    return target->GetExactDist2dSq(&CenterPosition) < 90.0f * 90.0f && target->GetPositionZ() > 840.0f && target->GetPositionZ() < 875.0f;
+    return IsValidPlatformPosition(*target);
 }
 
 void SendPacketToPlayers(WorldPacket const* data, Unit* source)
@@ -375,7 +372,7 @@ void SendPacketToPlayers(WorldPacket const* data, Unit* source)
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
             if (Player* player = itr->GetSource())
                 if (player->GetAreaId() == AREA_THE_FROZEN_THRONE)
-                    player->GetSession()->SendPacket(data);
+                    player->SendDirectMessage(data);
 }
 
 struct ShadowTrapLKTargetSelector
@@ -506,7 +503,7 @@ public:
     bool Execute(uint64 /*time*/, uint32 /*diff*/) override
     {
         _owner->SetReactState(REACT_AGGRESSIVE);
-        if (!_owner->GetThreatMgr().isThreatListEmpty())
+        if (!_owner->GetThreatMgr().IsThreatListEmpty())
             if (Unit* target = _owner->SelectVictim())
                 _owner->AI()->AttackStart(target);
         if (!_owner->GetVictim())
@@ -552,7 +549,7 @@ public:
 
         if (--_counter)
         {
-            _owner->m_Events.AddEvent(this, _owner->m_Events.CalculateTime(3000));
+            _owner->m_Events.AddEventAtOffset(this, 3s);
             return false;
         }
 
@@ -646,7 +643,6 @@ public:
         uint32 _necroticPlagueStack;
         uint32 _vileSpiritExplosions;
         uint16 _positionCheckTimer;
-        uint32 _lastTalkTimeKill;
         uint32 _lastTalkTimeBuff;
         bool _bFrostmournePhase;
         bool _bFordringMustFallYell;
@@ -657,10 +653,11 @@ public:
             _necroticPlagueStack = 0;
             _vileSpiritExplosions = 0;
             _positionCheckTimer = 5000;
-            _lastTalkTimeKill = 0;
             _lastTalkTimeBuff = 0;
             _bFrostmournePhase = false;
             _bFordringMustFallYell = false;
+            me->SetRegeneratingHealth(true);
+            me->SetIsCombatDisallowed(false);
 
             _Reset();
             DoAction(ACTION_RESTORE_LIGHT);
@@ -673,7 +670,7 @@ public:
             // Reset The Frozen Throne gameobjects
             FrozenThroneResetWorker reset;
             Acore::GameObjectWorker<FrozenThroneResetWorker> worker(me, reset);
-            Cell::VisitGridObjects(me, worker, 333.0f);
+            Cell::VisitObjects(me, worker, 333.0f);
 
             me->AddAura(SPELL_EMOTE_SIT_NO_SHEATH, me);
             me->SetImmuneToPC(true);
@@ -727,11 +724,8 @@ public:
 
         void KilledUnit(Unit* victim) override
         {
-            if (victim->IsPlayer() && !me->IsInEvadeMode() && _phase != PHASE_OUTRO && _lastTalkTimeKill + 5 < GameTime::GetGameTime().count())
-            {
-                _lastTalkTimeKill = GameTime::GetGameTime().count();
-                Talk(SAY_LK_KILL);
-            }
+            if (!me->IsInEvadeMode() && _phase != PHASE_OUTRO)
+                Talk(SAY_LK_KILL, victim);
         }
 
         void DoAction(int32 action) override
@@ -800,12 +794,15 @@ public:
             if (_phase == PHASE_THREE && HealthBelowPct(10) && !me->HasUnitState(UNIT_STATE_CASTING))
             {
                 _phase = PHASE_OUTRO;
+                me->SetRegeneratingHealth(false);
+                me->SetIsCombatDisallowed(true);
                 EntryCheckPredicate pred(NPC_STRANGULATE_VEHICLE);
                 summons.DoAction(ACTION_TELEPORT_BACK, pred);
                 events.Reset();
                 summons.DespawnAll();
                 me->SetReactState(REACT_PASSIVE);
                 me->AttackStop();
+                me->CombatStop(true);
                 me->GetMap()->SetZoneMusic(AREA_THE_FROZEN_THRONE, MUSIC_FURY_OF_FROSTMOURNE);
                 me->InterruptNonMeleeSpells(true);
                 me->CastSpell((Unit*)nullptr, SPELL_FURY_OF_FROSTMOURNE, false);
@@ -826,12 +823,12 @@ public:
                     me->SetDisableGravity(false);
                     me->GetMotionMaster()->MoveFall();
                     if (Creature* frostmourne = me->FindNearestCreature(NPC_FROSTMOURNE_TRIGGER, 50.0f))
-                        frostmourne->DespawnOrUnsummon(1);
+                        frostmourne->DespawnOrUnsummon(1ms);
                     if (Creature* terenas = me->FindNearestCreature(NPC_TERENAS_MENETHIL_OUTRO, 50.0f))
-                        terenas->DespawnOrUnsummon(1);
+                        terenas->DespawnOrUnsummon(1ms);
 
-                    me->m_Events.AddEvent(new LichKingDeathEvent(*me), me->m_Events.CalculateTime(2500)); // die after spinning anim is over, so death anim is visible
-                    me->m_Events.AddEvent(new LichKingMovieEvent(*me), me->m_Events.CalculateTime(11500));
+                    me->m_Events.AddEventAtOffset(new LichKingDeathEvent(*me), 2500ms); // die after spinning anim is over, so death anim is visible
+                    me->m_Events.AddEventAtOffset(new LichKingMovieEvent(*me), 11500ms);
                 }
 
                 if (!_bFordringMustFallYell && me->GetHealth() < 500000)
@@ -862,7 +859,7 @@ public:
                     summon->CastSpell(summon, SPELL_RISEN_WITCH_DOCTOR_SPAWN, true);
                     summon->SetReactState(REACT_PASSIVE);
                     summon->HandleEmoteCommand(EMOTE_ONESHOT_EMERGE);
-                    summon->m_Events.AddEvent(new StartMovementEvent(me, summon), summon->m_Events.CalculateTime(5000));
+                    summon->m_Events.AddEventAtOffset(new StartMovementEvent(me, summon), 5s);
                     break;
                 case NPC_RAGING_SPIRIT:
                     summon->SetHomePosition(CenterPosition);
@@ -872,7 +869,7 @@ public:
                         summon->SetReactState(REACT_PASSIVE);
                         summon->GetMotionMaster()->MoveRandom(10.0f);
                         if (_phase == PHASE_THREE)
-                            summon->m_Events.AddEvent(new VileSpiritActivateEvent(summon), summon->m_Events.CalculateTime(15000));
+                            summon->m_Events.AddEventAtOffset(new VileSpiritActivateEvent(summon), 15s);
                         break;
                     }
                 case NPC_STRANGULATE_VEHICLE:
@@ -885,8 +882,8 @@ public:
                     summon->StopMovingOnCurrentPos();
                     break;
                 case NPC_VALKYR_SHADOWGUARD:
-                    if (_phase == PHASE_THREE || events.GetNextEventTime(EVENT_QUAKE_2))
-                        summon->DespawnOrUnsummon(1);
+                    if (_phase == PHASE_THREE || events.HasTimeUntilEvent(EVENT_QUAKE_2))
+                        summon->DespawnOrUnsummon(1ms);
                     break;
                 default:
                     break;
@@ -915,7 +912,7 @@ public:
 
         void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
         {
-            if (spell->Id == HARVESTED_SOUL_BUFF && me->IsInCombat() && !IsHeroic() && _phase != PHASE_OUTRO && _lastTalkTimeBuff + 5 <= GameTime::GetGameTime().count())
+            if (spell->Id == sSpellMgr->GetSpellIdForDifficulty(SPELL_HARVESTED_SOUL_LK_BUFF, me) && me->IsInCombat() && !IsHeroic() && _phase != PHASE_OUTRO && _lastTalkTimeBuff + 5 <= GameTime::GetGameTime().count())
             {
                 _lastTalkTimeBuff = GameTime::GetGameTime().count();
                 Talk(SAY_LK_FROSTMOURNE_KILL);
@@ -924,7 +921,7 @@ public:
 
         void SpellHitTarget(Unit* /*target*/, SpellInfo const* spell) override
         {
-            if (spell->Id == REMORSELESS_WINTER_1 || spell->Id == REMORSELESS_WINTER_2)
+            if (spell->Id == sSpellMgr->GetSpellIdForDifficulty(SPELL_REMORSELESS_WINTER_1, me) || spell->Id == sSpellMgr->GetSpellIdForDifficulty(SPELL_REMORSELESS_WINTER_2, me))
             {
                 me->GetMap()->SetZoneOverrideLight(AREA_THE_FROZEN_THRONE, LIGHT_SNOWSTORM, 5s);
                 me->GetMap()->SetZoneWeather(AREA_THE_FROZEN_THRONE, WEATHER_STATE_LIGHT_SNOW, 0.5f);
@@ -944,7 +941,7 @@ public:
                     Talk(SAY_LK_REMORSELESS_WINTER);
                     me->GetMap()->SetZoneMusic(AREA_THE_FROZEN_THRONE, MUSIC_SPECIAL);
                     me->CastSpell(me, SPELL_REMORSELESS_WINTER_1, false);
-                    //events.DelayEvents(62500, EVENT_GROUP_BERSERK); // delay berserk timer, its not ticking during phase transitions, 15mins on movies
+                    //events.DelayEvents(62500ms, EVENT_GROUP_BERSERK); // delay berserk timer, its not ticking during phase transitions, 15mins on movies
                     events.ScheduleEvent(EVENT_QUAKE, 62s + 500ms);
                     events.ScheduleEvent(EVENT_PAIN_AND_SUFFERING, 3500ms, EVENT_GROUP_ABILITIES);
                     events.ScheduleEvent(EVENT_SUMMON_ICE_SPHERE, 8s, EVENT_GROUP_ABILITIES);
@@ -956,7 +953,7 @@ public:
                     me->GetMap()->SetZoneMusic(AREA_THE_FROZEN_THRONE, MUSIC_SPECIAL);
                     me->CastSpell(me, SPELL_REMORSELESS_WINTER_2, false);
                     summons.DespawnEntry(NPC_VALKYR_SHADOWGUARD);
-                    //events.DelayEvents(62500, EVENT_GROUP_BERSERK); // delay berserk timer, its not ticking during phase transitions, 15 mins on movies
+                    //events.DelayEvents(62500ms, EVENT_GROUP_BERSERK); // delay berserk timer, its not ticking during phase transitions, 15 mins on movies
                     events.ScheduleEvent(EVENT_QUAKE_2, 62s + 500ms);
                     events.ScheduleEvent(EVENT_PAIN_AND_SUFFERING, 3500ms, EVENT_GROUP_ABILITIES);
                     events.ScheduleEvent(EVENT_SUMMON_ICE_SPHERE, 8s, EVENT_GROUP_ABILITIES);
@@ -1064,7 +1061,7 @@ public:
                     events.ScheduleEvent(EVENT_INFEST, 22s + 500ms, EVENT_GROUP_ABILITIES);
                     break;
                 case EVENT_NECROTIC_PLAGUE:
-                    if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, NecroticPlagueTargetCheck(me, NECROTIC_PLAGUE_LK, NECROTIC_PLAGUE_PLR)))
+                    if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, NecroticPlagueTargetCheck(me, sSpellMgr->GetSpellIdForDifficulty(SPELL_NECROTIC_PLAGUE, me), sSpellMgr->GetSpellIdForDifficulty(SPELL_NECROTIC_PLAGUE_JUMP, me))))
                     {
                         Talk(EMOTE_NECROTIC_PLAGUE_WARNING, target);
                         me->CastSpell(target, SPELL_NECROTIC_PLAGUE, false);
@@ -1081,11 +1078,11 @@ public:
                 case EVENT_PAIN_AND_SUFFERING:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true))
                     {
-                        //events.DelayEventsToMax(500, EVENT_GROUP_ABILITIES);
+                        //events.DelayEventsToMax(500ms, EVENT_GROUP_ABILITIES);
                         me->SetFacingTo(me->GetAngle(target));
                         me->CastSpell(target, SPELL_PAIN_AND_SUFFERING, false);
                     }
-                    events.ScheduleEvent(EVENT_PAIN_AND_SUFFERING, (IsHeroic() ? urand(1250, 1750) : urand(1750, 2250)), EVENT_GROUP_ABILITIES);
+                    events.Repeat((IsHeroic() ? randtime(1250ms, 1750ms) : randtime(1750ms, 2250ms)));
                     break;
                 case EVENT_SUMMON_ICE_SPHERE:
                     me->CastSpell((Unit*)nullptr, SPELL_SUMMON_ICE_SPHERE, false);
@@ -1098,21 +1095,21 @@ public:
                     break;
                 case EVENT_DEFILE:
                     {
-                        uint32 evTime = events.GetNextEventTime(EVENT_SUMMON_VALKYR);
+                        Milliseconds evTime = events.GetTimeUntilEvent(EVENT_SUMMON_VALKYR);
                         // if defile (cast time 2sec) is less than 3 before valkyr appears
                         // we've to decide
-                        if (evTime && (events.GetTimer() > evTime || evTime - events.GetTimer() < 5000))
+                        if (evTime < 5s)
                         {
                             // if valkyr is less than 1.5 secs after defile (cast time 2 sec) then we've a sync issue, so
                             // we need to cancel it (break) and schedule a defile to be casted 5 or 4 seconds after valkyr
-                            if (events.GetTimer() > evTime || evTime - events.GetTimer() < 3500)
+                            if (evTime < 3500ms)
                             {
-                                uint32 t = events.GetTimer() > evTime ? 0 : evTime - events.GetTimer();
-                                events.ScheduleEvent(EVENT_DEFILE, t + (Is25ManRaid() ? 5000 : 4000), EVENT_GROUP_ABILITIES);
+                                Milliseconds t = evTime > 0ms ? evTime : 0ms;
+                                events.ScheduleEvent(EVENT_DEFILE, t + (Is25ManRaid() ? 5s : 4s), EVENT_GROUP_ABILITIES);
                                 break;
                             }
 
-                            // if valkyr is coming between 1.5 and 3 seconds after defile then we've to
+                            // if valkyr is coming within 2,5 seconds after defile then we've to
                             // delay valkyr just a bit
                             events.RescheduleEvent(EVENT_SUMMON_VALKYR, 5s, EVENT_GROUP_ABILITIES);
                         }
@@ -1145,17 +1142,14 @@ public:
                     {
                         me->GetMap()->SetZoneMusic(AREA_THE_FROZEN_THRONE, MUSIC_SPECIAL);
                         Talk(SAY_LK_SUMMON_VALKYR);
-                        me->CastSpell((Unit*)nullptr, SUMMON_VALKYR, false);
+                        DoCastSelf(Is25ManRaid() ? SPELL_SUMMON_VALKYR_PERIODIC : SPELL_SUMMON_VALKYR);
                         events.ScheduleEvent(EVENT_SUMMON_VALKYR, 45s, EVENT_GROUP_ABILITIES);
 
                         // schedule a defile (or reschedule it) if next defile event
                         // doesn't exist ( now > next defile ) or defile is coming too soon
-                        uint32 minTime = (Is25ManRaid() ? 5000 : 4000);
-                        if (uint32 evTime = events.GetNextEventTime(EVENT_DEFILE))
-                            if (events.GetTimer() > evTime || evTime - events.GetTimer() < minTime)
-                            {
-                                events.RescheduleEvent(EVENT_DEFILE, minTime, EVENT_GROUP_ABILITIES);
-                            }
+                        Milliseconds minTime = (Is25ManRaid() ? 5s : 4s);
+                        if (events.GetTimeUntilEvent(EVENT_DEFILE) < minTime)
+                            events.RescheduleEvent(EVENT_DEFILE, minTime, EVENT_GROUP_ABILITIES);
                     }
                     break;
                 case EVENT_VILE_SPIRITS:
@@ -1180,7 +1174,7 @@ public:
                     me->SetReactState(REACT_PASSIVE);
                     me->AttackStop();
                     events.ScheduleEvent(EVENT_START_ATTACK, 55s);
-                    events.DelayEvents(52500, EVENT_GROUP_VILE_SPIRITS);
+                    events.DelayEvents(52500ms, EVENT_GROUP_VILE_SPIRITS);
                     events.CancelEvent(EVENT_DEFILE);
                     events.CancelEvent(EVENT_SOUL_REAPER);
                     events.ScheduleEvent(EVENT_FROSTMOURNE_HEROIC, 6s, EVENT_GROUP_ABILITIES);
@@ -1191,8 +1185,8 @@ public:
                         {
                             if (summon->GetEntry() == NPC_VILE_SPIRIT)
                             {
-                                summon->m_Events.KillAllEvents(true);
-                                summon->m_Events.AddEvent(new VileSpiritActivateEvent(summon), summon->m_Events.CalculateTime(55000));
+                                summon->m_Events.KillAllEvents(false);
+                                summon->m_Events.AddEventAtOffset(new VileSpiritActivateEvent(summon), 55s);
                                 summon->GetMotionMaster()->Clear(true);
                                 summon->StopMoving();
                                 summon->SetReactState(REACT_PASSIVE);
@@ -1216,7 +1210,7 @@ public:
                         {
                             spawner->CastSpell(spawner, SPELL_SUMMON_SPIRIT_BOMB_1, true);  // summons bombs randomly
                             spawner->CastSpell(spawner, SPELL_SUMMON_SPIRIT_BOMB_2, true);  // summons bombs on players
-                            spawner->m_Events.AddEvent(new TriggerWickedSpirit(spawner), spawner->m_Events.CalculateTime(3000));
+                            spawner->m_Events.AddEventAtOffset(new TriggerWickedSpirit(spawner), 3s);
                             terenas->SetImmuneToAll(true); // to avoid being healed by player trinket procs. terenas' health doesn't matter on heroic
                         }
                     }
@@ -1264,6 +1258,9 @@ public:
 
         void EnterEvadeMode(EvadeReason why) override
         {
+            if (_phase == PHASE_OUTRO || _phase == PHASE_FROSTMOURNE)
+                return;
+
             EntryCheckPredicate pred(NPC_STRANGULATE_VEHICLE);
             summons.DoAction(ACTION_TELEPORT_BACK, pred);
             instance->SetBossState(DATA_THE_LICH_KING, FAIL);
@@ -1307,7 +1304,7 @@ public:
             switch (id)
             {
                 case POINT_TIRION_INTRO:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         if (!theLichKing->IsAlive() || !theLichKing->IsVisible())
                             break;
@@ -1373,7 +1370,7 @@ public:
 
         void sGossipSelect(Player* /*player*/, uint32 sender, uint32 action) override
         {
-            Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING));
+            Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING);
             if (me->GetCreatureTemplate()->GossipMenuId == sender && !action && me->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP) && theLichKing && !theLichKing->IsInEvadeMode())
             {
                 if (me->GetMap()->IsHeroic() && !_instance->GetData(DATA_LK_HC_AVAILABLE))
@@ -1401,7 +1398,7 @@ public:
             switch (_events.ExecuteEvent())
             {
                 case EVENT_INTRO_LK_MOVE:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         Movement::PointsArray path;
                         path.push_back(G3D::Vector3(theLichKing->GetPositionX(), theLichKing->GetPositionY(), theLichKing->GetPositionZ()));
@@ -1413,7 +1410,7 @@ public:
                     }
                     break;
                 case EVENT_INTRO_LK_TALK_1:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_INTRO_2);
                         theLichKing->HandleEmoteCommand(EMOTE_ONESHOT_TALK_NO_SHEATHE);
@@ -1424,15 +1421,17 @@ public:
                     }
                     break;
                 case EVENT_INTRO_LK_EMOTE_CAST_SHOUT:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         theLichKing->CastSpell(theLichKing, SPELL_EMOTE_SHOUT_NO_SHEATH, false);
+
                     break;
                 case EVENT_INTRO_LK_EMOTE_1:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         theLichKing->HandleEmoteCommand(EMOTE_ONESHOT_POINT_NO_SHEATHE);
+
                     break;
                 case EVENT_INTRO_LK_CAST_FREEZE:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_INTRO_3);
                         theLichKing->CastSpell((Unit*)nullptr, SPELL_ICE_LOCK, false);
@@ -1461,7 +1460,7 @@ public:
                     me->GetMotionMaster()->MovePoint(0, TirionCharge);
                     break;
                 case EVENT_INTRO_FINISH:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->SetWalk(false);
                         theLichKing->SetImmuneToPC(false);
@@ -1473,7 +1472,7 @@ public:
                     break;
 
                 case EVENT_OUTRO_LK_TALK_1:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_1);
                         theLichKing->CastSpell((Unit*)nullptr, SPELL_FURY_OF_FROSTMOURNE_NO_REZ, true);
@@ -1485,43 +1484,44 @@ public:
                     }
                     break;
                 case EVENT_OUTRO_LK_TALK_2:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_2);
                         theLichKing->CastSpell((Unit*)nullptr, SPELL_EMOTE_QUESTION_NO_SHEATH, false);
                     }
                     break;
                 case EVENT_OUTRO_LK_EMOTE_TALK:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         theLichKing->HandleEmoteCommand(EMOTE_ONESHOT_TALK_NO_SHEATHE);
+
                     break;
                 case EVENT_OUTRO_LK_TALK_3:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->SetFacingToObject(me);
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_3);
                     }
                     break;
                 case EVENT_OUTRO_LK_MOVE_CENTER:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->GetMotionMaster()->MovePoint(0, CenterPosition);
                         uint32 travelTime = 1000 * theLichKing->GetExactDist(&CenterPosition) / theLichKing->GetSpeed(MOVE_WALK) + 1000;
 
-                        _events.ScheduleEvent(EVENT_OUTRO_LK_TALK_4, 1 + travelTime);
-                        _events.ScheduleEvent(EVENT_OUTRO_LK_RAISE_DEAD, 1000 + travelTime);
-                        _events.ScheduleEvent(EVENT_OUTRO_LK_TALK_5, 29000 + travelTime);
+                        _events.ScheduleEvent(EVENT_OUTRO_LK_TALK_4, Milliseconds(1 + travelTime));
+                        _events.ScheduleEvent(EVENT_OUTRO_LK_RAISE_DEAD, Milliseconds(1000 + travelTime));
+                        _events.ScheduleEvent(EVENT_OUTRO_LK_TALK_5, Milliseconds(29000 + travelTime));
                     }
                     break;
                 case EVENT_OUTRO_LK_TALK_4:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->SetFacingTo(0.01745329f);
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_4);
                     }
                     break;
                 case EVENT_OUTRO_LK_RAISE_DEAD:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->CastSpell((Unit*)nullptr, SPELL_RAISE_DEAD, false);
                         theLichKing->ClearUnitState(UNIT_STATE_CASTING);
@@ -1529,7 +1529,7 @@ public:
                     }
                     break;
                 case EVENT_OUTRO_LK_TALK_5:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_5);
                         _events.ScheduleEvent(EVENT_OUTRO_FORDRING_TALK_1, 7s);
@@ -1539,7 +1539,7 @@ public:
                     }
                     break;
                 case EVENT_OUTRO_LK_TALK_6:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_6);
                         me->SetFacingToObject(theLichKing);
@@ -1562,7 +1562,7 @@ public:
                         frostmourne->CastSpell((Unit*)nullptr, SPELL_BROKEN_FROSTMOURNE_KNOCK, false);
                     break;
                 case EVENT_OUTRO_SOUL_BARRAGE:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         theLichKing->CastSpell((Unit*)nullptr, SPELL_SOUL_BARRAGE, TRIGGERED_IGNORE_CAST_IN_PROGRESS);
                         sCreatureTextMgr->SendSound(theLichKing, SOUND_PAIN, CHAT_MSG_MONSTER_YELL, 0, TEXT_RANGE_NORMAL, TEAM_NEUTRAL, false);
@@ -1595,7 +1595,7 @@ public:
                     {
                         terenas->AI()->Talk(SAY_TERENAS_OUTRO_2);
                         terenas->CastSpell((Unit*)nullptr, SPELL_MASS_RESURRECTION, false);
-                        if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                        if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         {
                             lichKing->SetImmuneToNPC(false);
                             me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_ONESHOT_NONE);
@@ -1609,12 +1609,14 @@ public:
                     }
                     break;
                 case EVENT_OUTRO_LK_TALK_7:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_7);
+
                     break;
                 case EVENT_OUTRO_LK_TALK_8:
-                    if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         theLichKing->AI()->Talk(SAY_LK_OUTRO_8);
+
                     break;
                 case EVENT_OUTRO_FORDRING_TALK_1:
                     Talk(SAY_TIRION_OUTRO_1);
@@ -1625,7 +1627,7 @@ public:
                 case EVENT_OUTRO_FORDRING_REMOVE_ICE:
                     me->RemoveAurasDueToSpell(SPELL_ICE_LOCK);
                     SetEquipmentSlots(false, EQUIP_ASHBRINGER_GLOWING);
-                    if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                     {
                         me->SetFacingToObject(lichKing);
                         me->GetMap()->SetZoneMusic(AREA_THE_FROZEN_THRONE, MUSIC_FINAL);
@@ -1650,7 +1652,7 @@ public:
             if (!me->IsAlive())
                 return;
 
-            if (Creature* theLichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* theLichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                 if (theLichKing->IsInEvadeMode())
                 {
                     ScriptedAI::EnterEvadeMode(why);
@@ -1688,7 +1690,7 @@ class spell_the_lich_king_quake : public SpellScript
 
     void FilterTargets(std::list<WorldObject*>& targets)
     {
-        if (GameObject* platform = ObjectAccessor::GetGameObject(*GetCaster(), GetCaster()->GetInstanceScript()->GetGuidData(DATA_ARTHAS_PLATFORM)))
+        if (GameObject* platform = GetCaster()->GetInstanceScript()->GetGameObject(DATA_ARTHAS_PLATFORM))
             targets.remove_if(HeightDifferenceCheck(platform, 5.0f, false));
     }
 
@@ -2081,7 +2083,7 @@ class spell_the_lich_king_shadow_trap_periodic : public SpellScript
         if (Aura* a = GetCaster()->GetAura(SPELL_SHADOW_TRAP_AURA))
             a->SetDuration(0);
         if (GetCaster()->IsCreature())
-            GetCaster()->ToCreature()->DespawnOrUnsummon(3000);
+            GetCaster()->ToCreature()->DespawnOrUnsummon(3s);
     }
 
     void Register() override
@@ -2137,7 +2139,7 @@ public:
             {
                 me->RemoveAllAuras();
                 me->CastSpell(me, SPELL_ICE_BURST, true);
-                me->DespawnOrUnsummon(1000);
+                me->DespawnOrUnsummon(1s);
                 targetGUID.Clear();
                 timer = 9999;
                 me->InterruptNonMeleeSpells(true);
@@ -2241,21 +2243,26 @@ public:
                 if (Player* plr = ScriptedAI::SelectTargetFromPlayerList(100.0f, 0, true))
                     plr->CastSpell(me, SPELL_RAGING_SPIRIT_VISUAL_CLONE, true);
                 else
-                    me->DespawnOrUnsummon(1);
+                    me->DespawnOrUnsummon(1ms);
             }
         }
 
-        void IsSummonedBy(WorldObject* /*summoner*/) override
+        void IsSummonedBy(WorldObject* summoner) override
         {
+            // no floor under the summon destination drops the spirit to the terrain, ~990 yd below the platform
+            if (summoner && !IsValidPlatformPosition(*me) && IsValidPlatformPosition(*summoner))
+                me->NearTeleportTo(summoner->GetPositionX(), summoner->GetPositionY(), summoner->GetPositionZ(), me->GetOrientation());
+
             // player is the spellcaster so register summon manually
-            if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                 lichKing->AI()->JustSummoned(me);
         }
 
         void JustDied(Unit* /*killer*/) override
         {
-            if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                 lichKing->AI()->SummonedCreatureDespawn(me);
+
             if (TempSummon* summon = me->ToTempSummon())
             {
                 summon->SetTimer(5000);
@@ -2284,7 +2291,7 @@ public:
                     {
                         me->SetControlled(false, UNIT_STATE_ROOT);
 
-                        if (!me->GetThreatMgr().isThreatListEmpty())
+                        if (!me->GetThreatMgr().IsThreatListEmpty())
                             if (Unit* target = me->SelectVictim())
                                 AttackStart(target);
                         if (!me->GetVictim())
@@ -2355,8 +2362,7 @@ class spell_the_lich_king_defile : public SpellScript
     {
         targets.remove_if(VehicleCheck());
         targets.remove_if(Acore::AllWorldObjectsInExactRange(GetCaster(), 10.0f * GetCaster()->GetFloatValue(OBJECT_FIELD_SCALE_X), true));
-        uint32 strangulatedAura[4] = {68980, 74325, 74296, 74297};
-        targets.remove_if(Acore::UnitAuraCheck(true, strangulatedAura[GetCaster()->GetMap()->GetDifficulty()]));
+        targets.remove_if(Acore::UnitAuraCheck(true, sSpellMgr->GetSpellIdForDifficulty(SPELL_HARVEST_SOUL, GetCaster())));
     }
 
     void ChangeDamageAndGrow()
@@ -2452,7 +2458,7 @@ public:
             if (IsHeroic())
                 GoSiphon();
             else
-                me->DespawnOrUnsummon(1000);
+                me->DespawnOrUnsummon(1s);
         }
 
         void DamageTaken(Unit*, uint32& damage, DamageEffectType, SpellSchoolMask) override
@@ -2473,7 +2479,7 @@ public:
                         bool valid = false;
                         if (Player* target = ObjectAccessor::GetPlayer(*me, _grabbedPlayer))
                             if (target->FindMap() == me->GetMap() && target->GetExactDist(me) < 15.0f && !target->GetVehicle())
-                                if (GameObject* platform = ObjectAccessor::GetGameObject(*me, _instance->GetGuidData(DATA_ARTHAS_PLATFORM)))
+                                if (GameObject* platform = _instance->GetGameObject(DATA_ARTHAS_PLATFORM))
                                 {
                                     std::list<Creature*> triggers;
                                     GetCreatureListWithEntryInGrid(triggers, me, NPC_WORLD_TRIGGER, 150.0f);
@@ -2522,7 +2528,7 @@ public:
                         if (IsHeroic())
                             GoSiphon();
                         else
-                            me->DespawnOrUnsummon(1000);
+                            me->DespawnOrUnsummon(1s);
                     }
                     break;
                 case POINT_START_SIPHON:
@@ -2539,7 +2545,7 @@ public:
             }
         }
 
-        void SetGUID(ObjectGuid guid, int32 /* = 0*/) override
+        void SetGUID(ObjectGuid const& guid, int32 /* = 0*/) override
         {
             _grabbedPlayer = guid;
         }
@@ -2568,8 +2574,8 @@ public:
                     me->AddUnitState(UNIT_STATE_NO_ENVIRONMENT_UPD);
                     me->SetCanFly(false);
                     me->SetDisableGravity(false);
-                    me->GetMotionMaster()->MovePoint(POINT_DROP_PLAYER, _destPoint, false);
-                    me->SetDisableGravity(true, true);
+                    me->GetMotionMaster()->MovePoint(POINT_DROP_PLAYER, _destPoint, FORCED_MOVEMENT_NONE, 0.f, false);
+                    me->SetDisableGravity(true);
                     me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
                     break;
                 case EVENT_MOVE_TO_SIPHON_POS:
@@ -2593,8 +2599,9 @@ public:
                                         break;
                                     }
                         if (!target)
-                            if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                                 target = lichKing->AI()->SelectTarget(SelectTargetMethod::Random, 0, NonTankLKTargetSelector(lichKing, true, false, 100.0f));
+
                         if (target)
                             me->CastSpell(target, SPELL_LIFE_SIPHON, false);
                         _events.ScheduleEvent(EVENT_LIFE_SIPHON, 2500ms);
@@ -2620,7 +2627,7 @@ public:
             me->GetMotionMaster()->Clear();
             me->StopMovingOnCurrentPos();
 
-            _events.ScheduleEvent(EVENT_MOVE_TO_DROP_POS, 0);
+            _events.ScheduleEvent(EVENT_MOVE_TO_DROP_POS, 0ms);
         }
     };
 
@@ -2707,7 +2714,7 @@ class spell_the_lich_king_valkyr_target_search : public SpellScript
         targets.remove_if(Acore::UnitAuraCheck(true, SPELL_BOSS_HITTIN_YA_AURA)); // done in dbc, but just to be sure xd
         targets.remove_if(Acore::UnitAuraCheck(true, SPELL_HARVEST_SOUL_VALKYR));
         if (InstanceScript* _instance = caster->GetInstanceScript())
-            if (Creature* lichKing = ObjectAccessor::GetCreature(*caster, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                 if (Spell* s = lichKing->GetCurrentSpell(CURRENT_GENERIC_SPELL))
                     if (s->GetSpellInfo()->Id == SPELL_DEFILE && s->m_targets.GetUnitTarget())
                         targets.remove(s->m_targets.GetUnitTarget());
@@ -2735,7 +2742,7 @@ class spell_the_lich_king_valkyr_target_search : public SpellScript
         if (Unit* target = GetHitUnit())
         {
             GetCaster()->GetMotionMaster()->MoveCharge(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ() + 4.0f, 42.0f, EVENT_CHARGE);
-            GetCaster()->SetDisableGravity(true, true);
+            GetCaster()->SetDisableGravity(true);
         }
     }
 
@@ -2886,7 +2893,7 @@ class spell_the_lich_king_vile_spirit_damage_target_search : public SpellScript
             c->GetMotionMaster()->Clear(true);
             c->StopMoving();
             c->CastSpell((Unit*)nullptr, SPELL_SPIRIT_BURST, true);
-            c->DespawnOrUnsummon(3000);
+            c->DespawnOrUnsummon(3s);
             c->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
         }
     }
@@ -2941,7 +2948,7 @@ public:
             if (!summoner)
                 return;
 
-            if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
             {
                 me->SetWalk(false);
                 Movement::PointsArray path;
@@ -3002,9 +3009,9 @@ public:
 
             _events.Reset();
             me->RemoveAllAuras();
-            me->DespawnOrUnsummon(500);
+            me->DespawnOrUnsummon(500ms);
 
-            if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+            if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                 lichKing->AI()->SummonedCreatureDespawn(me);
         }
 
@@ -3039,7 +3046,7 @@ public:
                         }
                     break;
                 case EVENT_MOVE_TO_LICH_KING:
-                    if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         if (me->GetExactDist(lichKing) > 8.0f)
                         {
                             float dist = float(rand_norm()) * 5.0f + 8.0f;
@@ -3049,11 +3056,13 @@ public:
                             path.push_back(G3D::Vector3(lichKing->GetPositionX() + dist * cos(angle), lichKing->GetPositionY() + dist * std::sin(angle), 843.0f));
                             me->GetMotionMaster()->MoveSplinePath(&path);
                         }
+
                     break;
                 case EVENT_DESPAWN_SELF:
-                    if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         lichKing->AI()->SummonedCreatureDespawn(me);
-                    me->DespawnOrUnsummon(1);
+
+                    me->DespawnOrUnsummon(1ms);
                     break;
                 default:
                     break;
@@ -3101,7 +3110,7 @@ public:
                     {
                         _events.Reset();
                         me->CastSpell((Unit*)nullptr, SPELL_RESTORE_SOUL, false);
-                        me->DespawnOrUnsummon(3000);
+                        me->DespawnOrUnsummon(3s);
                     }
                     break;
             }
@@ -3121,14 +3130,14 @@ public:
                     if (Creature* warden = me->FindNearestCreature(NPC_SPIRIT_WARDEN, 20.0f))
                     {
                         warden->CastSpell((Unit*)nullptr, SPELL_DESTROY_SOUL, false);
-                        warden->DespawnOrUnsummon(2000);
+                        warden->DespawnOrUnsummon(2s);
                     }
                     me->CastSpell(me, SPELL_TERENAS_LOSES_INSIDE, false);
                     me->SetDisplayId(16946);
                     me->SetReactState(REACT_PASSIVE);
                     me->AttackStop();
                     me->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
-                    me->DespawnOrUnsummon(2000);
+                    me->DespawnOrUnsummon(2s);
                 }
             }
         }
@@ -3165,8 +3174,9 @@ public:
                     _events.ScheduleEvent(EVENT_TELEPORT_BACK, 1s);
                     break;
                 case EVENT_TELEPORT_BACK:
-                    if (Creature* lichKing = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_THE_LICH_KING)))
+                    if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
                         lichKing->AI()->DoAction(ACTION_TELEPORT_BACK);
+
                     break;
                 default:
                     break;
@@ -3242,8 +3252,9 @@ class spell_the_lich_king_restore_soul : public SpellScript
         for (std::list<WorldObject*>::const_iterator itr = unitList.begin(); itr != unitList.end(); ++itr)
             if (Unit* target = (*itr)->ToUnit())
                 target->RemoveAurasDueToSpell(target->GetMap()->IsHeroic() ? SPELL_HARVEST_SOULS_TELEPORT : SPELL_HARVEST_SOUL_TELEPORT);
-        if (Creature* lichKing = ObjectAccessor::GetCreature(*GetCaster(), _instance->GetGuidData(DATA_THE_LICH_KING)))
+        if (Creature* lichKing = _instance->GetCreature(DATA_THE_LICH_KING))
             lichKing->AI()->DoAction(ACTION_TELEPORT_BACK);
+
         if (Creature* spawner = GetCaster()->FindNearestCreature(NPC_WORLD_TRIGGER_INFINITE_AOI, 50.0f, true))
         {
             spawner->RemoveAllAuras();
@@ -3417,7 +3428,7 @@ public:
         npc_lk_spirit_bombAI(Creature* creature) : NullCreatureAI(creature)
         {
             me->SetReactState(REACT_PASSIVE);
-            me->DespawnOrUnsummon(45000); // for safety
+            me->DespawnOrUnsummon(45s); // for safety
             timer = 0;
         }
 
@@ -3450,7 +3461,7 @@ public:
                     timer = 0;
                     me->RemoveAllAuras();
                     me->CastSpell((Unit*)nullptr, SPELL_EXPLOSION, false);
-                    me->DespawnOrUnsummon(1000);
+                    me->DespawnOrUnsummon(1s);
                 }
                 else
                     timer -= diff;

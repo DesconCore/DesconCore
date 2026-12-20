@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -42,7 +42,7 @@ void WorldSession::HandleDismissControlledVehicle(WorldPacket& recvData)
     if (!_player->m_mover || !_player->m_mover->IsInWorld() || _player->m_mover->IsDuringRemoveFromWorld() || guid != _player->m_mover->GetGUID())
     {
         recvData.rfinish(); // prevent warnings spam
-        _player->ExitVehicle();
+        _player->ExitVehicle(nullptr, true);
         return;
     }
 
@@ -50,9 +50,12 @@ void WorldSession::HandleDismissControlledVehicle(WorldPacket& recvData)
     mi.guid = guid;
     ReadMovementInfo(recvData, &mi);
 
-    _player->m_mover->m_movementInfo = mi;
+    if (_player->m_mover->IsRooted()) // for some reason client sends it without it even if rooted
+        mi.AddMovementFlag(MOVEMENTFLAG_ROOT);
 
-    _player->ExitVehicle();
+    ProcessMovementInfo(mi, _player->m_mover, _player->m_mover->ToPlayer(), recvData);
+
+    _player->ExitVehicle(nullptr, true);
 }
 
 void WorldSession::HandleChangeSeatsOnControlledVehicle(WorldPacket& recvData)
@@ -98,7 +101,10 @@ void WorldSession::HandleChangeSeatsOnControlledVehicle(WorldPacket& recvData)
                 MovementInfo movementInfo;
                 movementInfo.guid = guid;
                 ReadMovementInfo(recvData, &movementInfo);
-                vehicle_base->m_movementInfo = movementInfo;
+                // The server keeps the movement info of a seat riding on a vehicle; a client may send it without the
+                // transport
+                if (!vehicle_base->GetVehicle())
+                    vehicle_base->m_movementInfo = movementInfo;
 
                 ObjectGuid accessory;        //  accessory guid
                 recvData >> accessory.ReadAsPacked();
@@ -145,7 +151,8 @@ void WorldSession::HandleEnterPlayerVehicle(WorldPacket& data)
 
     if (Player* player = ObjectAccessor::GetPlayer(*_player, guid))
     {
-        if (!player->GetVehicleKit())
+        Vehicle* vehicle = player->GetVehicleKit();
+        if (!vehicle || !vehicle->IsBoardableByPlayers())
             return;
         if (!player->IsInRaidWith(_player))
             return;
@@ -232,7 +239,7 @@ void WorldSession::HandleRequestVehicleExit(WorldPacket& /*recvData*/)
         if (VehicleSeatEntry const* seat = vehicle->GetSeatForPassenger(GetPlayer()))
         {
             if (seat->CanEnterOrExit())
-                GetPlayer()->ExitVehicle();
+                GetPlayer()->ExitVehicle(nullptr, true);
             else
                 LOG_ERROR("network.opcode", "Player {} tried to exit vehicle, but seatflags {} (ID: {}) don't permit that.",
                                GetPlayer()->GetGUID().ToString(), seat->m_ID, seat->m_flags);

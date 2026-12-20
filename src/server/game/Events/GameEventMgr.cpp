@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -21,6 +21,7 @@
 #include "DisableMgr.h"
 #include "GameObjectAI.h"
 #include "GameTime.h"
+#include "HolidayDateCalculator.h"
 #include "Language.h"
 #include "Log.h"
 #include "MapMgr.h"
@@ -34,7 +35,7 @@
 #include "WorldSessionMgr.h"
 #include "WorldState.h"
 #include "WorldStatePackets.h"
-#include <time.h>
+#include <chrono>
 
 GameEventMgr* GameEventMgr::instance()
 {
@@ -147,7 +148,7 @@ bool GameEventMgr::StartEvent(uint16 eventId, bool overwrite)
         {
             _gameEvent[eventId].Start = GameTime::GetGameTime().count();
             if (data.End <= data.Start)
-                data.End = data.Start + data.Length;
+                data.End = data.Start + data.Length * MINUTE;
         }
 
         if (IsActiveEvent(eventId))
@@ -205,7 +206,7 @@ void GameEventMgr::StopEvent(uint16 eventId, bool overwrite)
     {
         data.Start = GameTime::GetGameTime().count() - data.Length * MINUTE;
         if (data.End <= data.Start)
-            data.End = data.Start + data.Length;
+            data.End = data.Start + data.Length * MINUTE;
     }
     else if (serverwide_evt)
     {
@@ -299,7 +300,7 @@ void GameEventMgr::LoadEventVendors()
         // Get creature entry
         newEntry.Entry = 0;
         if (CreatureData const* data = sObjectMgr->GetCreatureData(guid))
-            newEntry.Entry = data->id1;
+            newEntry.Entry = data->id;
 
         // Validate vendor item
         if (!sObjectMgr->IsVendorItemValid(newEntry.Entry, newEntry.Item, newEntry.MaxCount, newEntry.Incrtime, newEntry.ExtendedCost, nullptr, nullptr, event_npc_flag))
@@ -327,6 +328,7 @@ void GameEventMgr::LoadEvents()
 {
     LOG_INFO("server.loading", "Loading Game Events...");
     uint32 oldMSTime = getMSTime();
+    _holidayMainStages.clear();
     WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_GAME_EVENTS);
     PreparedQueryResult result = WorldDatabase.Query(stmt);
 
@@ -377,11 +379,25 @@ void GameEventMgr::LoadEvents()
 
         if (pGameEvent.HolidayId != HOLIDAY_NONE)
         {
-            if (!sHolidaysStore.LookupEntry(pGameEvent.HolidayId))
+            HolidaysEntry const* holiday = sHolidaysStore.LookupEntry(pGameEvent.HolidayId);
+            if (!holiday)
             {
                 LOG_ERROR("sql.sql", "`game_event` game event id ({}) have not existed holiday id {}.", eventId, pGameEvent.HolidayId);
                 pGameEvent.HolidayId = HOLIDAY_NONE;
+                continue;
             }
+
+            // a stage the holiday does not define leaves the event with length 0, which keeps it from ever starting
+            if (pGameEvent.HolidayStage > MAX_HOLIDAY_DURATIONS
+                || (pGameEvent.HolidayStage && !holiday->Duration[pGameEvent.HolidayStage - 1]))
+            {
+                LOG_ERROR("sql.sql", "`game_event` game event id ({}) has out of range holidayStage {}.", eventId, pGameEvent.HolidayStage);
+                pGameEvent.HolidayStage = 0;
+            }
+
+            uint8& mainStage = _holidayMainStages[pGameEvent.HolidayId];
+            if (pGameEvent.HolidayStage > mainStage)
+                mainStage = pGameEvent.HolidayStage;
 
             SetHolidayEventTime(pGameEvent);
         }
@@ -613,9 +629,7 @@ void GameEventMgr::LoadEventModelEquipmentChangeData()
 
             ObjectGuid::LowType guid = fields[0].Get<uint32>();
             uint32 entry = fields[1].Get<uint32>();
-            uint32 entry2 = fields[2].Get<uint32>();
-            uint32 entry3 = fields[3].Get<uint32>();
-            uint16 eventId = fields[4].Get<uint8>();
+            uint16 eventId = fields[2].Get<uint8>();
 
             if (eventId >= _gameEventModelEquip.size())
             {
@@ -625,15 +639,15 @@ void GameEventMgr::LoadEventModelEquipmentChangeData()
 
             ModelEquipList& equiplist = _gameEventModelEquip[eventId];
             ModelEquip newModelEquipSet;
-            newModelEquipSet.ModelId = fields[5].Get<uint32>();
-            newModelEquipSet.EquipmentId = fields[6].Get<uint8>();
+            newModelEquipSet.ModelId = fields[3].Get<uint32>();
+            newModelEquipSet.EquipmentId = fields[4].Get<uint8>();
             newModelEquipSet.EquipementIdPrev = 0;
             newModelEquipSet.ModelIdPrev = 0;
 
             if (newModelEquipSet.EquipmentId > 0)
             {
                 int8 equipId = static_cast<int8>(newModelEquipSet.EquipmentId);
-                if ((!sObjectMgr->GetEquipmentInfo(entry, equipId)) || (entry2 && !sObjectMgr->GetEquipmentInfo(entry2, equipId)) || (entry3 && !sObjectMgr->GetEquipmentInfo(entry3, equipId)))
+                if (!sObjectMgr->GetEquipmentInfo(entry, equipId))
                 {
                     LOG_ERROR("sql.sql", "Table `game_event_model_equip` have creature (Guid: {}) with equipment_id {} not found in table `creature_equip_template`, set to no equipment.",
                         guid, newModelEquipSet.EquipmentId);
@@ -1070,51 +1084,126 @@ void GameEventMgr::LoadFromDB()
 
 void GameEventMgr::LoadHolidayDates()
 {
-    uint32 oldMSTime = getMSTime();
+    uint32 const oldMSTime = getMSTime();
+    uint32 dynamicCount = 0;
+    uint32 dbCount = 0;
 
-    WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_GAME_EVENT_HOLIDAY_DATES);
-    PreparedQueryResult result = WorldDatabase.Query(stmt);
+    // Step 1: Generate dynamic holiday dates based on current year
+    std::chrono::system_clock::time_point const now = std::chrono::system_clock::now();
+    std::time_t const nowTime = std::chrono::system_clock::to_time_t(now);
+    std::tm localTime = {};
+#ifdef _WIN32
+    localtime_s(&localTime, &nowTime);
+#else
+    localtime_r(&nowTime, &localTime);
+#endif
+    int const currentYear = localTime.tm_year + 1900;
 
-    if (!result)
+    for (auto const& rule : HolidayDateCalculator::GetHolidayRules())
     {
-        LOG_WARN("server.loading", ">> Loaded 0 holiday dates. DB table `holiday_dates` is empty.");
-        return;
-    }
-
-    uint32 count = 0;
-    do
-    {
-        Field* fields = result->Fetch();
-
-        uint32 holidayId = fields[0].Get<uint32>();
-        HolidaysEntry* entry = const_cast<HolidaysEntry*>(sHolidaysStore.LookupEntry(holidayId));
+        HolidaysEntry* entry = const_cast<HolidaysEntry*>(sHolidaysStore.LookupEntry(rule.holidayId));
         if (!entry)
         {
-            LOG_ERROR("sql.sql", "holiday_dates entry has invalid holiday id {}.", holidayId);
+            LOG_INFO("server.loading", ">> Holiday {} not found in DBC - cannot set dynamic dates", rule.holidayId);
             continue;
         }
 
-        uint8 dateId = fields[1].Get<uint8>();
-        if (dateId >= MAX_HOLIDAY_DATES)
+        // Special handling for Darkmoon Faire - needs multiple dates per year (4 occurrences)
+        if (rule.type == HolidayCalculationType::DARKMOON_FAIRE)
         {
-            LOG_ERROR("sql.sql", "holiday_dates entry has out of range date_id {}.", dateId);
+            int const locationOffset = rule.month;
+            std::vector<uint32_t> const dates = HolidayDateCalculator::GetDarkmoonFaireDates(locationOffset, currentYear - 1, 4, rule.offset);
+
+            uint8 dateId = 0;
+            for (auto const& packedDate : dates)
+            {
+                if (dateId >= MAX_HOLIDAY_DATES)
+                    break;
+
+                entry->Date[dateId++] = packedDate;
+                ++dynamicCount;
+            }
+
+            // Darkmoon Faire lasts 7 days (168 hours) - set Duration if not already set
+            if (!entry->Duration[0])
+                entry->Duration[0] = 168; // 7 days in hours
+
+            auto itr = std::lower_bound(ModifiedHolidays.begin(), ModifiedHolidays.end(), entry->Id);
+            if (itr == ModifiedHolidays.end() || *itr != entry->Id)
+                ModifiedHolidays.insert(itr, entry->Id);
+
             continue;
         }
-        entry->Date[dateId] = fields[2].Get<uint32>();
 
-        if (uint32 duration = fields[3].Get<uint32>())
-            entry->Duration[0] = duration;
+        // Generate dates for current year + 2 ahead (year capped at 2030 due to 5-bit client limitation)
+        for (int yearOffset = -1; yearOffset <= 2; ++yearOffset)
+        {
+            int const year = currentYear + yearOffset;
+            if (year > 2030)
+                break;
+
+            uint8 const dateId = static_cast<uint8>(yearOffset + 1);
+            if (dateId >= MAX_HOLIDAY_DATES)
+                break;
+
+            uint32_t const packedDate = HolidayDateCalculator::GetPackedHolidayDate(rule.holidayId, year);
+            entry->Date[dateId] = packedDate;
+
+            // Debug: decode and log the date
+            std::tm const date = HolidayDateCalculator::UnpackDate(packedDate);
+            LOG_DEBUG("server.loading", ">> Holiday {} Date[{}] = {}-{:02d}-{:02d}",
+                rule.holidayId, dateId, date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
+
+            ++dynamicCount;
+        }
 
         auto itr = std::lower_bound(ModifiedHolidays.begin(), ModifiedHolidays.end(), entry->Id);
         if (itr == ModifiedHolidays.end() || *itr != entry->Id)
-        {
             ModifiedHolidays.insert(itr, entry->Id);
-        }
+    }
 
-        ++count;
-    } while (result->NextRow());
+    // Step 2: Check game_event.start_time for overrides (allows custom servers to override calculated dates)
+    // Only use as override if start_time year >= current year (ignore old static dates)
+    QueryResult result = WorldDatabase.Query("SELECT holiday, UNIX_TIMESTAMP(start_time) FROM game_event WHERE holiday != 0 AND start_time > '2000-12-31'");
 
-    LOG_INFO("server.loading", ">> Loaded {} Holiday Dates in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
+    if (result)
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+
+            uint32 const holidayId = fields[0].Get<uint32>();
+            HolidaysEntry* entry = const_cast<HolidaysEntry*>(sHolidaysStore.LookupEntry(holidayId));
+            if (!entry)
+                continue;
+
+            if (fields[1].IsNull())
+                continue;
+
+            time_t const startTime = fields[1].Get<uint64>();
+            if (startTime == 0)
+                continue;
+
+            std::tm const timeInfo = Acore::Time::TimeBreakdown(startTime);
+
+            int const year = timeInfo.tm_year + 1900;
+            // Only override if start_time is current year or later (ignore old static dates)
+            if (year < currentYear || year > 2030)
+                continue;
+
+            // Pack the date in WoW format and override Date[0]
+            uint32_t const yearOffset = static_cast<uint32_t>(year - 2000);
+            uint32_t const month = static_cast<uint32_t>(timeInfo.tm_mon);
+            uint32_t const day = static_cast<uint32_t>(timeInfo.tm_mday - 1);
+            uint32_t const weekday = static_cast<uint32_t>(timeInfo.tm_wday);
+            entry->Date[0] = (yearOffset << 24) | (month << 20) | (day << 14) | (weekday << 11);
+
+            ++dbCount;
+        } while (result->NextRow());
+    }
+
+    LOG_INFO("server.loading", ">> Loaded {} Holiday Dates ({} dynamic, {} game_event overrides) in {} ms",
+        dynamicCount + dbCount, dynamicCount, dbCount, GetMSTimeDiffToNow(oldMSTime));
 }
 
 uint32 GameEventMgr::GetNPCFlag(Creature* cr)
@@ -1377,6 +1466,10 @@ void GameEventMgr::GameEventSpawn(int16 eventId)
 
             // Spawn if necessary (loaded grids only)
             Map* map = sMapMgr->CreateBaseMap(data->mapid);
+            // Spawned anew by the event: roll the entry again
+            if (!map->Instanceable())
+                map->RerollSpawnEntry(data, *itr);
+
             // We use spawn coords to spawn
             if (!map->Instanceable() && map->IsGridLoaded(data->posX, data->posY))
             {
@@ -1403,6 +1496,10 @@ void GameEventMgr::GameEventSpawn(int16 eventId)
             // Spawn if necessary (loaded grids only)
             // this base map checked as non-instanced and then only existed
             Map* map = sMapMgr->CreateBaseMap(data->mapid);
+            // Spawned anew by the event: roll the entry again
+            if (!map->Instanceable())
+                map->RerollSpawnEntry(data, *itr);
+
             // We use current coords to unspawn, not spawn coords since creature can have changed grid
             if (!map->Instanceable() && map->IsGridLoaded(data->posX, data->posY))
             {
@@ -1427,7 +1524,7 @@ void GameEventMgr::GameEventSpawn(int16 eventId)
     }
 
     for (IdList::iterator itr = _gameEventPoolIds[internal_event_id].begin(); itr != _gameEventPoolIds[internal_event_id].end(); ++itr)
-        sPoolMgr->SpawnPool(*itr);
+        sPoolMgr->SpawnEventPool(*itr);
 }
 
 void GameEventMgr::GameEventUnspawn(int16 eventId)
@@ -1502,7 +1599,7 @@ void GameEventMgr::GameEventUnspawn(int16 eventId)
 
     for (IdList::iterator itr = _gameEventPoolIds[internal_event_id].begin(); itr != _gameEventPoolIds[internal_event_id].end(); ++itr)
     {
-        sPoolMgr->DespawnPool(*itr);
+        sPoolMgr->DespawnEventPool(*itr);
     }
 }
 
@@ -1885,21 +1982,34 @@ void GameEventMgr::SetHolidayEventTime(GameEventData& event)
     bool singleDate = ((holiday->Date[0] >> 24) & 0x1F) == 31; // Events with fixed date within year have - 1
 
     time_t curTime = GameTime::GetGameTime().count();
-    for (uint8 i = 0; i < MAX_HOLIDAY_DATES && holiday->Date[i]; ++i)
 
+    if (holiday->Looping)
+    {
+        // Looping events (Battleground Call to Arms) carry a single past anchor in the DBC and
+        // recur via event.Occurence. Anchor to that DBC date so the window keeps the correct phase
+        // instead of inheriting the wrong time of day from a stale game_event.start_time.
+        if (time_t start = HolidayDateCalculator::FindLoopingStartTime(holiday->Date[0], stageOffset, event.Occurence, curTime))
+            event.Start = start;
+
+        return;
+    }
+
+    if (!singleDate)
+    {
+        time_t start = HolidayDateCalculator::FindStartTimeForStage(
+            holiday->Date, MAX_HOLIDAY_DATES, stageOffset, event.Length, curTime);
+        if (start)
+            event.Start = start;
+
+        return;
+    }
+
+    for (uint8 i = 0; i < MAX_HOLIDAY_DATES && holiday->Date[i]; ++i)
     {
         uint32 date = holiday->Date[i];
 
-        tm timeInfo;
-        if (singleDate)
-        {
-            timeInfo = Acore::Time::TimeBreakdown(curTime);
-            timeInfo.tm_year -= 1; // First try last year (event active through New Year)
-        }
-        else
-        {
-            timeInfo.tm_year = ((date >> 24) & 0x1F) + 100;
-        }
+        tm timeInfo = Acore::Time::TimeBreakdown(curTime);
+        timeInfo.tm_year -= 1; // First try last year (event active through New Year)
 
         timeInfo.tm_mon = (date >> 20) & 0xF;
         timeInfo.tm_mday = ((date >> 14) & 0x3F) + 1;
@@ -1910,12 +2020,12 @@ void GameEventMgr::SetHolidayEventTime(GameEventData& event)
 
         // try to get next start time (skip past dates)
         time_t startTime = mktime(&timeInfo);
-        if (curTime < startTime + event.Length * MINUTE)
+        if (curTime < startTime + stageOffset + event.Length * MINUTE)
         {
             event.Start = startTime + stageOffset;
             break;
         }
-        else if (singleDate)
+        else
         {
             tm tmCopy = Acore::Time::TimeBreakdown(curTime);
             int year = tmCopy.tm_year; // This year
@@ -1924,27 +2034,29 @@ void GameEventMgr::SetHolidayEventTime(GameEventData& event)
             event.Start = mktime(&tmCopy) + stageOffset;
             break;
         }
-        else
-        {
-            // date is due and not a singleDate event, try with next DBC date (modified by holiday_dates)
-            // if none is found we don't modify start date and use the one in game_event
-        }
     }
 }
 
 uint32 GameEventMgr::GetHolidayEventId(uint32 holidayId) const
 {
-    auto const& events = sGameEventMgr->GetEventMap();
+    auto const& events = GetEventMap();
+    uint8 mainStage = GetHolidayMainStage(holidayId);
 
     for (auto const& eventEntry : events)
     {
-        if (eventEntry.HolidayId == holidayId)
+        if (eventEntry.HolidayId == holidayId && eventEntry.HolidayStage == mainStage)
         {
             return eventEntry.EventId;
         }
     }
 
     return 0;
+}
+
+uint8 GameEventMgr::GetHolidayMainStage(uint32 holidayId) const
+{
+    auto itr = _holidayMainStages.find(holidayId);
+    return itr != _holidayMainStages.end() ? itr->second : 0;
 }
 
 bool IsHolidayActive(HolidayIds id)
@@ -1955,9 +2067,16 @@ bool IsHolidayActive(HolidayIds id)
     GameEventMgr::GameEventDataMap const& events = sGameEventMgr->GetEventMap();
     GameEventMgr::ActiveEvents const& ae = sGameEventMgr->GetActiveEventList();
 
-    for (GameEventMgr::ActiveEvents::const_iterator itr = ae.begin(); itr != ae.end(); ++itr)
-        if (events[*itr].HolidayId == id)
+    // Brewfest and the Darkmoon Faire have a building stage running days ahead of the event itself,
+    // only their last stage means the holiday is on
+    uint8 mainStage = sGameEventMgr->GetHolidayMainStage(id);
+
+    for (uint16 eventId : ae)
+    {
+        GameEventData const& event = events[eventId];
+        if (event.HolidayId == id && event.HolidayStage == mainStage)
             return true;
+    }
 
     return false;
 }

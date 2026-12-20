@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,11 +16,19 @@
  */
 
 #include "PassiveAI.h"
+#include "CombatManager.h"
 #include "Creature.h"
+#include "MotionMaster.h"
 
 PassiveAI::PassiveAI(Creature* c) : CreatureAI(c) { me->SetReactState(REACT_PASSIVE); }
 PossessedAI::PossessedAI(Creature* c) : CreatureAI(c) { me->SetReactState(REACT_PASSIVE); }
-NullCreatureAI::NullCreatureAI(Creature* c) : CreatureAI(c) { me->SetReactState(REACT_PASSIVE); }
+NullCreatureAI::NullCreatureAI(Creature* c) : CreatureAI(c)
+{
+    me->SetReactState(REACT_PASSIVE);
+    // TODO: Remove once WorldObject spell casting is ported (triggers won't create combat refs from spell casts)
+    if (me->IsTrigger())
+        me->SetIsCombatDisallowed(true);
+}
 
 int32 NullCreatureAI::Permissible(Creature const* creature)
 {
@@ -35,7 +43,7 @@ int32 NullCreatureAI::Permissible(Creature const* creature)
 
 void PassiveAI::UpdateAI(uint32)
 {
-    if (me->IsInCombat() && me->getAttackers().empty())
+    if (me->IsEngaged() && !me->IsInCombat())
         EnterEvadeMode(EVADE_REASON_NO_HOSTILES);
 }
 
@@ -70,18 +78,29 @@ void PossessedAI::KilledUnit(Unit*  /*victim*/)
 
 void CritterAI::JustEngagedWith(Unit* who)
 {
-    if (!me->HasUnitState(UNIT_STATE_FLEEING))
-    {
+    // A stunned or confused critter starts fleeing once that effect ends, see UpdateAI
+    if (!me->HasUnitState(UNIT_STATE_CONTROLLED))
         me->SetControlled(true, UNIT_STATE_FLEEING, who);
-    }
 }
 
 void CritterAI::MovementInform(uint32 type, uint32 /*id*/)
 {
-    if (type == TIMED_FLEEING_MOTION_TYPE)
-    {
+    // The flee also reports here when a confusion effect replaces it, which is not the end of the flee
+    if (type == TIMED_FLEEING_MOTION_TYPE && !me->HasUnitState(UNIT_STATE_CONFUSED))
         EnterEvadeMode(EVADE_REASON_OTHER);
-    }
+}
+
+void CritterAI::UpdateAI(uint32 /*diff*/)
+{
+    // Engaged with nothing controlling the movement: a control effect interrupted or delayed the flee
+    if (!IsEngaged() || me->HasUnitState(UNIT_STATE_CONTROLLED) ||
+        me->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_CONTROLLED) != NULL_MOTION_TYPE)
+        return;
+
+    if (Unit* target = me->GetCombatManager().GetAnyTarget())
+        me->SetControlled(true, UNIT_STATE_FLEEING, target);
+    else
+        EnterEvadeMode(EVADE_REASON_NO_HOSTILES);
 }
 
 void CritterAI::EnterEvadeMode(EvadeReason why)

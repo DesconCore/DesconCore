@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -206,6 +206,24 @@ void WardenCheckMgr::LoadWardenOverrides()
 
     LOG_INFO("server.loading", ">> Loaded {} warden action overrides.", count);
     LOG_INFO("server.loading", " ");
+}
+
+void WardenCheckMgr::AddCheckForTest(WardenCheck const& check, WardenCheckTypes pool)
+{
+    if (CheckStore.size() <= check.CheckId)
+        CheckStore.resize(check.CheckId + 1);
+
+    CheckStore[check.CheckId] = check;
+    CheckIdPool[pool].push_back(check.CheckId);
+}
+
+void WardenCheckMgr::ClearChecksForTest()
+{
+    CheckStore.clear();
+    CheckResultStore.clear();
+
+    for (std::vector<uint16>& pool : CheckIdPool)
+        pool.clear();
 }
 
 WardenCheck const* WardenCheckMgr::GetWardenDataById(uint16 Id)

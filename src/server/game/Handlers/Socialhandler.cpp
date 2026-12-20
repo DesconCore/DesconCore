@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,11 +16,13 @@
  */
 
 #include "AccountMgr.h"
+#include "CharacterCache.h"
 #include "Language.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "Realm.h"
 #include "SocialMgr.h"
 #include "World.h"
@@ -42,28 +44,28 @@ void WorldSession::HandleAddFriendOpcode(WorldPacket& recv_data)
     recv_data >> friendName;
     recv_data >> friendNote;
 
-    if (!normalizePlayerName(friendName))
-        return;
-
-    ObjectGuid friendGuid = sCharacterCache->GetCharacterGuidByName(friendName);
-    if (!friendGuid)
-        return;
-
-    CharacterCacheEntry const* playerData = sCharacterCache->GetCharacterCacheByGuid(friendGuid);
+    CharacterCacheEntry const* playerData = normalizePlayerName(friendName)
+        ? sCharacterCache->GetCharacterCacheByName(friendName)
+        : nullptr;
     if (!playerData)
+    {
+        sSocialMgr->SendFriendStatus(GetPlayer(), FRIEND_NOT_FOUND, ObjectGuid::Empty, false);
         return;
+    }
+
+    ObjectGuid friendGuid = playerData->Guid;
 
     uint32 friendAccountId = playerData->AccountId;
     TeamId teamId = Player::TeamIdForRace(playerData->Race);
     FriendsResult friendResult = FRIEND_NOT_FOUND;
 
-    if (!AccountMgr::IsPlayerAccount(GetSecurity()) || sWorld->getBoolConfig(CONFIG_ALLOW_GM_FRIEND)|| AccountMgr::IsPlayerAccount(AccountMgr::GetSecurity(friendAccountId, realm.Id.Realm)))
+    if (HasPermission(rbac::RBAC_PERM_ALLOW_GM_FRIEND) || sWorld->getBoolConfig(CONFIG_ALLOW_GM_FRIEND) || AccountMgr::IsPlayerAccount(AccountMgr::GetSecurity(friendAccountId, realm.Id.Realm)))
     {
         if (friendGuid)
         {
             if (friendGuid == GetPlayer()->GetGUID())
                 friendResult = FRIEND_SELF;
-            else if (GetPlayer()->GetTeamId() != teamId && !sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_ADD_FRIEND)  && AccountMgr::IsPlayerAccount(GetSecurity()))
+            else if (GetPlayer()->GetTeamId() != teamId && !HasPermission(rbac::RBAC_PERM_TWO_SIDE_ADD_FRIEND))
                 friendResult = FRIEND_ENEMY;
             else if (GetPlayer()->GetSocial()->HasFriend(friendGuid))
                 friendResult = FRIEND_ALREADY;
@@ -77,9 +79,8 @@ void WorldSession::HandleAddFriendOpcode(WorldPacket& recv_data)
                 if (GetPlayer()->GetSocial()->AddToSocialList(friendGuid, SOCIAL_FLAG_FRIEND))
                     GetPlayer()->GetSocial()->SetFriendNote(friendGuid, friendNote);
                 else
-                friendResult = FRIEND_LIST_FULL;
+                    friendResult = FRIEND_LIST_FULL;
             }
-            GetPlayer()->GetSocial()->SetFriendNote(friendGuid, friendNote);
         }
     }
 
@@ -106,14 +107,18 @@ void WorldSession::HandleAddIgnoreOpcode(WorldPacket& recv_data)
 
     recv_data >> ignoreName;
 
-    if (!normalizePlayerName(ignoreName))
-        return;
+    ObjectGuid ignoreGuid;
+    if (normalizePlayerName(ignoreName))
+    {
+        LOG_DEBUG("network", "WORLD: {} asked to Ignore: '{}'", GetPlayer()->GetName(), ignoreName);
+        ignoreGuid = sCharacterCache->GetCharacterGuidByName(ignoreName);
+    }
 
-    LOG_DEBUG("network", "WORLD: {} asked to Ignore: '{}'", GetPlayer()->GetName(), ignoreName);
-
-    ObjectGuid ignoreGuid = sCharacterCache->GetCharacterGuidByName(ignoreName);
     if (!ignoreGuid)
+    {
+        sSocialMgr->SendFriendStatus(GetPlayer(), FRIEND_IGNORE_NOT_FOUND, ObjectGuid::Empty, false);
         return;
+    }
 
     FriendsResult ignoreResult;
 

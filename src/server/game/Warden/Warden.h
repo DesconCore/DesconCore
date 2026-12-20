@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -32,7 +32,8 @@ enum WardenOpcodes
     WARDEN_CMSG_CHEAT_CHECKS_RESULT             = 2,
     WARDEN_CMSG_MEM_CHECKS_RESULT               = 3,        // only sent if MEM_CHECK bytes doesn't match
     WARDEN_CMSG_HASH_RESULT                     = 4,
-    WARDEN_CMSG_MODULE_FAILED                   = 5,        // this is sent when client failed to load uploaded module due to cache fail
+    // Not sent by the built-in module; a corrupt download is reported as WARDEN_CMSG_MODULE_MISSING
+    WARDEN_CMSG_MODULE_FAILED                   = 5,
 
     // Server->Client
     WARDEN_SMSG_MODULE_USE                      = 0,
@@ -122,6 +123,7 @@ public:
 
     void SendModuleToClient();
     void RequestModule();
+    void HandlePacket(ByteBuffer& recvData);
     void Update(uint32 const diff);
     void DecryptData(uint8* buffer, uint32 length);
     void EncryptData(uint8* buffer, uint32 length);
@@ -135,6 +137,15 @@ public:
     WardenPayloadMgr* GetPayloadMgr();
 
 private:
+    enum class HandshakeState : uint8
+    {
+        WaitingModuleReply,
+        TransferringModule,
+        WaitingHashResult,
+        Ready,
+        Failed
+    };
+
     WorldSession* _session;
     WardenPayloadMgr _payloadMgr;
     uint8 _inputKey[16];
@@ -150,6 +161,7 @@ private:
     bool _interrupted;
     bool _checkInProgress;
     uint32 _interruptCounter = 0;
+    HandshakeState _handshakeState = HandshakeState::WaitingModuleReply;
 };
 
 #endif

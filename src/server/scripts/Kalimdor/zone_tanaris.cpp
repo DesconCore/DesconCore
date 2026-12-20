@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -20,117 +20,6 @@
 #include "ScriptedCreature.h"
 #include "ScriptedEscortAI.h"
 #include "ScriptedFollowerAI.h"
-#include "ScriptedGossip.h"
-
-/*######
-## npc_aquementas
-######*/
-
-enum Aquementas
-{
-    AGGRO_YELL_AQUE     = 0,
-
-    SPELL_AQUA_JET      = 13586,
-    SPELL_FROST_SHOCK   = 15089
-};
-
-class npc_aquementas : public CreatureScript
-{
-public:
-    npc_aquementas() : CreatureScript("npc_aquementas") { }
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return new npc_aquementasAI(creature);
-    }
-
-    struct npc_aquementasAI : public ScriptedAI
-    {
-        npc_aquementasAI(Creature* creature) : ScriptedAI(creature) { }
-
-        uint32 SendItemTimer;
-        uint32 SwitchFactionTimer;
-        bool isFriendly;
-
-        uint32 FrostShockTimer;
-        uint32 AquaJetTimer;
-
-        void Reset() override
-        {
-            SendItemTimer = 0;
-            SwitchFactionTimer = 10000;
-            me->SetFaction(FACTION_FRIENDLY);
-            isFriendly = true;
-
-            AquaJetTimer = 5000;
-            FrostShockTimer = 1000;
-        }
-
-        void SendItem(Unit* receiver)
-        {
-            Player* player = receiver->ToPlayer();
-
-            if (player && player->HasItemCount(11169, 1, false) &&
-                    player->HasItemCount(11172, 11, false) &&
-                    player->HasItemCount(11173, 1, false) &&
-                    !player->HasItemCount(11522, 1, true))
-            {
-                ItemPosCountVec dest;
-                uint8 msg = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, 11522, 1, nullptr);
-                if (msg == EQUIP_ERR_OK)
-                    player->StoreNewItem(dest, 11522, true);
-            }
-        }
-
-        void JustEngagedWith(Unit* who) override
-        {
-            Talk(AGGRO_YELL_AQUE, who);
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (isFriendly)
-            {
-                if (SwitchFactionTimer <= diff)
-                {
-                    me->SetFaction(FACTION_ELEMENTAL);
-                    isFriendly = false;
-                }
-                else SwitchFactionTimer -= diff;
-            }
-
-            if (!UpdateVictim())
-                return;
-
-            if (!isFriendly)
-            {
-                if (SendItemTimer <= diff)
-                {
-                    if (me->GetVictim()->IsPlayer())
-                        SendItem(me->GetVictim());
-                    SendItemTimer = 5000;
-                }
-                else SendItemTimer -= diff;
-            }
-
-            if (FrostShockTimer <= diff)
-            {
-                DoCastVictim(SPELL_FROST_SHOCK);
-                FrostShockTimer = 15000;
-            }
-            else FrostShockTimer -= diff;
-
-            if (AquaJetTimer <= diff)
-            {
-                DoCast(me, SPELL_AQUA_JET);
-                AquaJetTimer = 15000;
-            }
-            else AquaJetTimer -= diff;
-
-            DoMeleeAttackIfReady();
-        }
-    };
-};
 
 /*######
 ## npc_custodian_of_time
@@ -168,6 +57,7 @@ public:
     {
         npc_custodian_of_timeAI(Creature* creature) : npc_escortAI(creature) { }
 
+        using CreatureAI::WaypointReached;
         void WaypointReached(uint32 waypointId) override
         {
             if (Player* player = GetPlayerForEscort())
@@ -260,7 +150,8 @@ public:
                     float Radius = 10.0f;
                     if (me->IsWithinDistInMap(who, Radius))
                     {
-                        Start(false, false, who->GetGUID());
+                        me->SetWalk(true);
+                        Start(false, who->GetGUID());
                     }
                 }
             }
@@ -292,95 +183,6 @@ public:
 
         return false;
     }
-
-    bool OnGossipSelect(Player* player, Creature* /*creature*/, uint32 /*sender*/, uint32 action) override
-    {
-        ClearGossipMenuFor(player);
-        if (action == GOSSIP_ACTION_INFO_DEF + 1)
-            player->CastSpell(player, 34891, true);               //(Flight through Caverns)
-
-        return true;
-    }
-
-    bool OnGossipHello(Player* player, Creature* creature) override
-    {
-        if (creature->IsQuestGiver())
-        {
-            player->PrepareQuestMenu(creature->GetGUID());
-        }
-
-        if (player->GetQuestStatus(10279) == QUEST_STATUS_INCOMPLETE || player->GetQuestRewardStatus(10279))
-        {
-            AddGossipItemFor(player, 8072, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1);
-            SendGossipMenuFor(player, 9978, creature->GetGUID());
-        }
-        else
-        {
-            SendGossipMenuFor(player, 9977, creature->GetGUID());
-        }
-
-        return true;
-    }
-};
-
-/*######
-## npc_stone_watcher_of_norgannon
-######*/
-
-class npc_stone_watcher_of_norgannon : public CreatureScript
-{
-public:
-    npc_stone_watcher_of_norgannon() : CreatureScript("npc_stone_watcher_of_norgannon") { }
-
-    bool OnGossipSelect(Player* player, Creature* creature, uint32 /*sender*/, uint32 action) override
-    {
-        ClearGossipMenuFor(player);
-        switch (action)
-        {
-            case GOSSIP_ACTION_INFO_DEF:
-                AddGossipItemFor(player, 57001, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1);
-                SendGossipMenuFor(player, 1675, creature->GetGUID());
-                break;
-            case GOSSIP_ACTION_INFO_DEF+1:
-                AddGossipItemFor(player, 57002, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 2);
-                SendGossipMenuFor(player, 1676, creature->GetGUID());
-                break;
-            case GOSSIP_ACTION_INFO_DEF+2:
-                AddGossipItemFor(player, 57003, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 3);
-                SendGossipMenuFor(player, 1677, creature->GetGUID());
-                break;
-            case GOSSIP_ACTION_INFO_DEF+3:
-                AddGossipItemFor(player, 57004, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 4);
-                SendGossipMenuFor(player, 1678, creature->GetGUID());
-                break;
-            case GOSSIP_ACTION_INFO_DEF+4:
-                AddGossipItemFor(player, 57005, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 5);
-                SendGossipMenuFor(player, 1679, creature->GetGUID());
-                break;
-            case GOSSIP_ACTION_INFO_DEF+5:
-                CloseGossipMenuFor(player);
-                player->AreaExploredOrEventHappens(2954);
-                break;
-        }
-        return true;
-    }
-
-    bool OnGossipHello(Player* player, Creature* creature) override
-    {
-        if (creature->IsQuestGiver())
-        {
-            player->PrepareQuestMenu(creature->GetGUID());
-        }
-
-        if (player->GetQuestStatus(2954) == QUEST_STATUS_INCOMPLETE)
-        {
-            AddGossipItemFor(player, 57000, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF);
-        }
-
-        SendGossipMenuFor(player, 1674, creature->GetGUID());
-
-        return true;
-    }
 };
 
 /*####
@@ -411,7 +213,7 @@ class npc_tooga : public CreatureScript
 public:
     npc_tooga() : CreatureScript("npc_tooga") { }
 
-    bool OnQuestAccept(Player* player, Creature* creature, const Quest* quest) override
+    bool OnQuestAccept(Player* player, Creature* creature, Quest const* quest) override
     {
         if (quest->GetQuestId() == QUEST_TOOGA)
         {
@@ -547,9 +349,7 @@ public:
 
 void AddSC_tanaris()
 {
-    new npc_aquementas();
     new npc_custodian_of_time();
     new npc_steward_of_time();
-    new npc_stone_watcher_of_norgannon();
     new npc_tooga();
 }

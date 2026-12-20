@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -25,6 +25,7 @@
 #include "Player.h"
 #include "StringConvert.h"
 #include "World.h"
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -59,6 +60,12 @@ typedef std::unique_ptr<FILE, FileCloser> FileHandle;
 inline FileHandle GetFileHandle(char const* path, char const* mode)
 {
     return FileHandle(fopen(path, mode), FileCloser());
+}
+
+// operator/ inserts a native separator only when the directory lacks a trailing one
+inline std::filesystem::path GetDumpDir()
+{
+    return std::filesystem::path(sWorld->getStringConfig(CONFIG_PDUMP_DIR));
 }
 
 struct BaseTable
@@ -721,14 +728,29 @@ DumpReturn PlayerDumpWriter::WriteDumpToFile(std::string const& file, ObjectGuid
         if (strchr(file.c_str(), '\\') || strchr(file.c_str(), '/'))
             return DUMP_FILE_OPEN_ERROR;
 
+    std::filesystem::path const dir = GetDumpDir();
+    std::string const path = (dir / file).string();
+
+    if (!dir.empty())
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec)
+        {
+            LOG_ERROR("misc", "PlayerDumpWriter: Unable to create dump directory '{}': {}",
+                dir.string(), ec.message());
+            return DUMP_FILE_OPEN_ERROR;
+        }
+    }
+
     if (sWorld->getBoolConfig(CONFIG_PDUMP_NO_OVERWRITE))
     {
         // check if file exists already
-        if (GetFileHandle(file.c_str(), "r"))
+        if (GetFileHandle(path.c_str(), "r"))
             return DUMP_FILE_OPEN_ERROR;
     }
 
-    FileHandle fout = GetFileHandle(file.c_str(), "w");
+    FileHandle fout = GetFileHandle(path.c_str(), "w");
     if (!fout)
         return DUMP_FILE_OPEN_ERROR;
 
@@ -764,7 +786,7 @@ inline void FixNULLfields(std::string& line)
 DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::string name, ObjectGuid::LowType guid)
 {
     uint32 charcount = AccountMgr::GetCharactersCount(account);
-    if (charcount >= 10)
+    if (charcount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
         return DUMP_TOO_MANY_CHARS;
 
     std::string newguid, chraccount;
@@ -788,7 +810,7 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
     if (!normalizePlayerName(name))
         name.clear();
 
-    if (ObjectMgr::CheckPlayerName(name, true) == CHAR_NAME_SUCCESS)
+    if (ObjectMgr::CheckPlayerName(name, true, sWorld->GetDefaultDbcLocale()) == CHAR_NAME_SUCCESS)
     {
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHECK_NAME);
         stmt->SetData(0, name);
@@ -950,6 +972,19 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
     if (input.fail() && !input.eof())
         return DUMP_FILE_BROKEN;
 
+    // Imported items and the character take guids from the generators' next values without going through their overflow check
+    if (uint64(itemLowGuidOffset) + items.size() >= ObjectGuid::GetMaxCounter(HighGuid::Item) - 1)
+    {
+        LOG_ERROR("misc", "PlayerDump: importing {} items from next guid {} would overflow the item guid space", items.size(), itemLowGuidOffset);
+        return DUMP_GUID_OVERFLOW;
+    }
+
+    if (incHighest && guid >= ObjectGuid::GetMaxCounter(HighGuid::Player) - 1)
+    {
+        LOG_ERROR("misc", "PlayerDump: importing a character with next guid {} would overflow the player guid space", guid);
+        return DUMP_GUID_OVERFLOW;
+    }
+
     CharacterDatabase.CommitTransaction(trans);
 
     // in case of name conflict player has to rename at login anyway
@@ -976,7 +1011,7 @@ DumpReturn PlayerDumpReader::LoadDumpFromString(std::string const& dump, uint32 
 
 DumpReturn PlayerDumpReader::LoadDumpFromFile(std::string const& file, uint32 account, std::string name, ObjectGuid::LowType guid)
 {
-    std::ifstream input(file);
+    std::ifstream input(GetDumpDir() / file);
     if (!input)
         return DUMP_FILE_OPEN_ERROR;
     return LoadDump(input, account, name, guid);

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,7 +16,6 @@
  */
 
 #include "CreatureScript.h"
-#include "Player.h"
 #include "ScriptedCreature.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
@@ -31,14 +30,7 @@ enum Spells
     SPELL_REMOVE_MUSHROOM_POWER             = 57283,
 
     // Mushroom
-    SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS    = 56648,
-    SPELL_POISONOUS_MUSHROOM_POISON_CLOUD   = 57061,
-    SPELL_POISONOUS_MUSHROOM_VISUAL_AURA    = 56741,
-    SPELL_POISONOUS_MUSHROOM_VISUAL_AREA    = 61566, // Self
-    SPELL_HEALTHY_MUSHROOM_VISUAL_AURA      = 56740,
-    SPELL_PUTRID_MUSHROOM                   = 31690,
-    SPELL_GROW                              = 57059,
-    SPELL_SHRINK                            = 31691,
+    SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS    = 56648
 };
 
 enum Creatures
@@ -47,12 +39,10 @@ enum Creatures
     NPC_POISONOUS_MUSHROOM                  = 30435
 };
 
-enum Events
+enum Actions
 {
-    // Mushroom
-    EVENT_GROW,
-    EVENT_CHECK_PLAYER,
-    EVENT_KILLSELF,
+    // Handled by the mushrooms' SmartAI
+    ACTION_MUSHROOM_SHRINK                  = 2
 };
 
 constexpr uint8 MAX_MUSHROOMS_COUNT = 32;
@@ -94,50 +84,45 @@ Position const MushroomPositions[MAX_MUSHROOMS_COUNT] =
 
 struct boss_amanitar : public BossAI
 {
-    boss_amanitar(Creature* creature) : BossAI(creature, DATA_AMANITAR), mushroomsSummoned(false) { }
+    boss_amanitar(Creature* creature) : BossAI(creature, DATA_AMANITAR) { }
 
     void Reset() override
     {
         _Reset();
         _mushroomsDeque.clear();
-        mushroomsSummoned = false;
     }
 
-    void JustEngagedWith(Unit* /*attacker*/) override
+    void JustEngagedWith(Unit* who) override
     {
+        BossAI::JustEngagedWith(who);
+
         ScheduleTimedEvent(5s, 9s, [&]{
             DoCastRandomTarget(SPELL_ENTANGLING_ROOTS, 1, 100.0f);
         }, 10s, 15s);
 
-        ScheduleTimedEvent(10s, 14s, [&] {
-            DoCastVictim(SPELL_BASH, false);
-        }, 15s, 20s);
+        ScheduleTimedEvent(7s, [&] {
+            DoCastVictim(SPELL_BASH);
+        }, 11s, 21s);
 
-        ScheduleTimedEvent(15s, 20s, [&] {
+        ScheduleTimedEvent(14s, [&] {
             DoCastAOE(SPELL_VENOM_BOLT_VOLLEY);
-        }, 15s, 20s);
+        }, 14s, 21s);
 
-        ScheduleTimedEvent(40s, 60s, [&] {
+        ScheduleTimedEvent(58s, 61s, [&] {
             while (!_mushroomsDeque.empty())
             {
                 SummonMushroom(_mushroomsDeque.front());
                 _mushroomsDeque.pop_front();
             }
-        }, 40s, 60s);
+        }, 55s, 61s);
 
-        for (Position pos : MushroomPositions)
+        for (Position const& pos : MushroomPositions)
             SummonMushroom(pos);
 
-        scheduler.Schedule(25s, 32s, [this](TaskContext context) {
+        scheduler.Schedule(24s, 32s, [this](TaskContext context) {
             if (SelectTarget(SelectTargetMethod::Random, 0, 0.0f, true, true, -SPELL_MINI))
             {
-                DoCastSelf(SPELL_REMOVE_MUSHROOM_POWER, true);
                 DoCastAOE(SPELL_MINI);
-                scheduler.Schedule(29s, [this](TaskContext)
-                {
-                    DoCastAOE(SPELL_REMOVE_MUSHROOM_POWER, true);
-                });
-
                 context.Repeat(30s, 45s);
             }
             else
@@ -153,118 +138,43 @@ struct boss_amanitar : public BossAI
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_MINI);
     }
 
-    void SummonedCreatureDies(Creature* summon, Unit* killer) override
+    void SummonedCreatureDespawn(Creature* summon) override
     {
-        _mushroomsDeque.push_back(summon->GetPosition());
-        BossAI::SummonedCreatureDies(summon, killer);
+        // Mushrooms leave summons before despawning on evade (clear()) or reset (DespawnAll()), so they are not respawned
+        if (std::find(summons.begin(), summons.end(), summon->GetGUID()) != summons.end())
+            _mushroomsDeque.push_back(summon->GetPosition());
+
+        BossAI::SummonedCreatureDespawn(summon);
     }
 
     void EnterEvadeMode(EvadeReason why) override
     {
+        DoCastAOE(SPELL_REMOVE_MUSHROOM_POWER, true);
         instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_MINI);
+
+        // Despawn the mushrooms before _Reset() does, so they shrink away first
+        for (ObjectGuid const& guid : summons)
+        {
+            if (Creature* mushroom = ObjectAccessor::GetCreature(*me, guid))
+            {
+                if (mushroom->IsAIEnabled)
+                    mushroom->AI()->DoAction(ACTION_MUSHROOM_SHRINK);
+
+                mushroom->DespawnOrUnsummon(4s);
+            }
+        }
+
+        summons.clear();
         BossAI::EnterEvadeMode(why);
     }
 
 private:
     std::deque<Position> _mushroomsDeque;
-    bool mushroomsSummoned;
 
     void SummonMushroom(Position const& pos)
     {
         me->SummonCreature(roll_chance_i(40) ? NPC_HEALTHY_MUSHROOM : NPC_POISONOUS_MUSHROOM, pos, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 4000);
     }
-};
-
-struct npc_amanitar_mushrooms : public ScriptedAI
-{
-    npc_amanitar_mushrooms(Creature* pCreature) : ScriptedAI(pCreature)
-    {
-        me->SetCombatMovement(false);
-
-        //TODO: this prolly needs to be done in database
-        pCreature->RemoveUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
-        pCreature->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
-        pCreature->SetRegeneratingHealth(false);
-    }
-
-    // Disabled events
-    void JustEngagedWith(Unit* /*who*/) override {}
-    void AttackStart(Unit* /*victim*/) override {}
-    void EnterEvadeMode(EvadeReason /*why*/) override {}
-
-    void Reset() override
-    {
-        me->SetReactState(REACT_PASSIVE);
-        DoCastSelf(SPELL_PUTRID_MUSHROOM);
-
-        if (me->GetEntry() == NPC_POISONOUS_MUSHROOM)
-        {
-            DoCastSelf(SPELL_POISONOUS_MUSHROOM_VISUAL_AURA, true);
-        }
-        else
-        {
-            DoCastSelf(SPELL_HEALTHY_MUSHROOM_VISUAL_AURA, true);
-        }
-
-        events.ScheduleEvent(EVENT_GROW, 800ms);
-
-        if (me->GetEntry() == NPC_POISONOUS_MUSHROOM)
-        {
-            events.ScheduleEvent(EVENT_CHECK_PLAYER, 250ms);
-        }
-    }
-
-    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damagetype*/, SpellSchoolMask /*damageSchoolMask*/) override
-    {
-        if (me->GetEntry() == NPC_HEALTHY_MUSHROOM && damage >= me->GetHealth())
-        {
-            DoCastSelf(SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS, true);
-        }
-    }
-
-    void UpdateAI(uint32 diff) override
-    {
-        if (events.Empty())
-            return;
-
-        events.Update(diff);
-        while (uint32 const eventId = events.ExecuteEvent())
-        {
-            switch (eventId)
-            {
-                case EVENT_GROW:
-                {
-                    DoCastSelf(SPELL_GROW);
-                    break;
-                }
-                case EVENT_CHECK_PLAYER:
-                {
-                    if (Player* plr = me->SelectNearestPlayer(2.0f))
-                    {
-                        plr->RemoveAurasDueToSpell(SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS);
-                        DoCastSelf(SPELL_POISONOUS_MUSHROOM_VISUAL_AREA);
-                        DoCastSelf(SPELL_POISONOUS_MUSHROOM_POISON_CLOUD);
-                        DoCastSelf(SPELL_SHRINK);
-                        events.ScheduleEvent(EVENT_KILLSELF, 4s);
-                    }
-                    else
-                    {
-                        events.Repeat(250ms);
-                    }
-
-                    break;
-                }
-                case EVENT_KILLSELF:
-                {
-                    me->DisappearAndDie();
-                    break;
-                }
-            }
-        }
-    }
-
-private:
-    EventMap events;
 };
 
 // 57283 Remove Mushroom Power
@@ -274,8 +184,7 @@ class spell_amanitar_remove_mushroom_power : public AuraScript
 
     void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        if (Unit* target = GetTarget())
-            target->RemoveAurasDueToSpell(SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS);
+        GetTarget()->RemoveAurasDueToSpell(SPELL_HEALTHY_MUSHROOM_POTENT_FUNGUS);
     }
 
     void Register() override
@@ -284,11 +193,36 @@ class spell_amanitar_remove_mushroom_power : public AuraScript
     }
 };
 
+// 56648 - Potent Fungus
+class spell_amanitar_potent_fungus : public AuraScript
+{
+    PrepareAuraScript(spell_amanitar_potent_fungus);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_MINI });
+    }
+
+    // Curing Mini consumes the fungus
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Unit* target = GetTarget();
+        if (!target->HasAura(SPELL_MINI))
+            return;
+
+        target->RemoveAurasDueToSpell(SPELL_MINI);
+        SetDuration(0);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_amanitar_potent_fungus::HandleApply, EFFECT_0, SPELL_AURA_MOD_SCALE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 void AddSC_boss_amanitar()
 {
     RegisterAhnKahetCreatureAI(boss_amanitar);
-    RegisterAhnKahetCreatureAI(npc_amanitar_mushrooms);
-
-    // Spells
     RegisterSpellScript(spell_amanitar_remove_mushroom_power);
+    RegisterSpellScript(spell_amanitar_potent_fungus);
 }

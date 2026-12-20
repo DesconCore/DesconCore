@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -23,6 +23,8 @@
 #include "ObjectGuid.h"
 #include "WorldPacket.h"
 #include <unordered_map>
+
+class Player;
 
 enum CalendarMailAnswers
 {
@@ -171,7 +173,7 @@ public:
     void SetStatusTime(time_t statusTime) { _statusTime = statusTime; }
     time_t GetStatusTime() const { return _statusTime; }
 
-    void SetText(const std::string& text) { _text = text; }
+    void SetText(std::string const& text) { _text = text; }
     std::string GetText() const { return _text; }
 
     void SetStatus(CalendarInviteStatus status) { _status = status; }
@@ -228,10 +230,10 @@ public:
     void SetGuildId(uint32 guildId) { _guildId = guildId; }
     uint32 GetGuildId() const { return _guildId; }
 
-    void SetTitle(const std::string& title) { _title = title; }
+    void SetTitle(std::string const& title) { _title = title; }
     std::string GetTitle() const { return _title; }
 
-    void SetDescription(const std::string& description) { _description = description; }
+    void SetDescription(std::string const& description) { _description = description; }
     std::string GetDescription() const { return _description; }
 
     void SetType(CalendarEventType type) { _type = type; }
@@ -294,12 +296,17 @@ public:
     void LoadFromDB();
 
     CalendarEvent* GetEvent(uint64 eventId, CalendarEventStore::iterator* it = nullptr);
+    bool HasGuildEventRight(uint32 guildId, Player const* player) const;
+    bool CanEditEvent(CalendarEvent const& calendarEvent, Player const* player) const;
+    bool CanViewEvent(CalendarEvent const& calendarEvent, Player const* player) const;
     CalendarEventStore const& GetEvents() const { return _events; }
     CalendarEventStore GetEventsCreatedBy(ObjectGuid guid, bool includeGuildEvents = false);
     CalendarEventStore GetPlayerEvents(ObjectGuid guid);
     CalendarEventStore GetGuildEvents(uint32 guildId);
 
     CalendarInvite* GetInvite(uint64 inviteId) const;
+    CalendarInvite* GetEventInvite(uint64 eventId, uint64 inviteId) const;
+    CalendarInvite* GetEventInviteForPlayer(uint64 eventId, ObjectGuid inviteeGuid) const;
     CalendarEventInviteStore const& GetInvites() const { return _invites; }
     CalendarInviteStore const& GetEventInvites(uint64 eventId);
     CalendarInviteStore GetPlayerInvites(ObjectGuid guid);

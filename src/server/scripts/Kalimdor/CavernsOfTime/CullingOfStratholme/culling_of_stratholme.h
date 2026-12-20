@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -23,6 +23,23 @@
 #define DataHeader "CS"
 #define CullingOfStratholmeScriptName "instance_culling_of_stratholme"
 
+enum Encounters
+{
+    BOSS_MEATHOOK,
+    BOSS_SALRAMM,
+    BOSS_EPOCH,
+    BOSS_MAL_GANIS,
+    BOSS_INFINITE_CORRUPTOR,
+    MAX_ENCOUNTERS
+};
+
+enum CoSPersistentData
+{
+    PERSISTENT_DATA_ARTHAS_EVENT,
+    PERSISTENT_DATA_GUARDIAN_TIMER,
+    PERSISTENT_DATA_COUNT
+};
+
 enum Data
 {
     DATA_ARTHAS_EVENT,
@@ -34,6 +51,8 @@ enum Data
     DATA_START_WAVES,
     DATA_SHOW_INFINITE_TIMER,
     DATA_ARTHAS_REPOSITION,
+
+    DATA_INTRO_EVENT_FINISHED,
 };
 
 enum Data64

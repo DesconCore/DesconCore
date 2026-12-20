@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -45,7 +45,7 @@ enum Spells
 {
     // Rotface
     SPELL_SLIME_SPRAY                       = 69508,    // every 20 seconds
-    SPELL_MUTATED_INFECTION                 = 69674,    // hastens every 1:30
+    SPELL_MUTATED_INFECTION                 = 69674,    // hastens every 1:30 in 25-man only
 
     SPELL_VILE_GAS_H                        = 69240,
 
@@ -71,8 +71,6 @@ enum Spells
     SPELL_DECIMATE                          = 71123,
     SPELL_AWAKEN_PLAGUED_ZOMBIES            = 71159,
 };
-
-#define MUTATED_INFECTION RAID_MODE<int32>(69674, 71224, 73022, 73023)
 
 enum Events
 {
@@ -131,13 +129,13 @@ public:
         {
         }
 
-        uint32 infectionCooldown;
+        Milliseconds infectionCooldown;
         ObjectGuid _oozeFloodDummyGUIDs[4][2];
         uint8 _oozeFloodStage;
 
         void Reset() override
         {
-            infectionCooldown = 14000;
+            infectionCooldown = 14s;
 
             for (uint8 i = 0; i < 4; ++i)
                 for (uint8 j = 0; j < 2; ++j)
@@ -160,7 +158,9 @@ public:
             // schedule events
             events.Reset();
             events.ScheduleEvent(EVENT_SLIME_SPRAY, 20s);
-            events.ScheduleEvent(EVENT_HASTEN_INFECTIONS, 90s);
+            // Infection interval hastens every 1:30 in 25-man only; the 2010-03-04 hotfix removed it in 10-man
+            if (Is25ManRaid())
+                events.ScheduleEvent(EVENT_HASTEN_INFECTIONS, 90s);
             events.ScheduleEvent(EVENT_MUTATED_INFECTION, 14s);
             events.ScheduleEvent(EVENT_ROTFACE_OOZE_FLOOD, 8s);
             if (IsHeroic())
@@ -170,7 +170,7 @@ public:
             Talk(SAY_AGGRO);
             DoZoneInCombat();
 
-            if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
                 professor->AI()->DoAction(ACTION_ROTFACE_COMBAT);
 
             instance->SetData(DATA_OOZE_DANCE_ACHIEVEMENT, uint32(true)); // reset
@@ -193,10 +193,10 @@ public:
 
         void JustDied(Unit* /*killer*/) override
         {
-            instance->DoRemoveAurasDueToSpellOnPlayers(MUTATED_INFECTION);
+            instance->DoRemoveAurasDueToSpellOnPlayers(sSpellMgr->GetSpellIdForDifficulty(SPELL_MUTATED_INFECTION, me));
             _JustDied();
             Talk(SAY_DEATH);
-            if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
                 professor->AI()->DoAction(ACTION_ROTFACE_DEATH);
         }
 
@@ -211,7 +211,7 @@ public:
             if (me->IsAlive() && me->IsInCombat() && !me->IsInEvadeMode())
                 summons.Summon(summon);
             else
-                summon->DespawnOrUnsummon(1);
+                summon->DespawnOrUnsummon(1ms);
         }
 
         void KilledUnit(Unit* victim) override
@@ -225,7 +225,7 @@ public:
             me->SetControlled(false, UNIT_STATE_ROOT);
             me->DisableRotate(false);
             ScriptedAI::EnterEvadeMode(why);
-            if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
                 professor->AI()->EnterEvadeMode(why);
         }
 
@@ -283,14 +283,14 @@ public:
                             DoCastSelf(SPELL_SLIME_SPRAY);
                         }
                     }
-                    events.DelayEvents(1);
+                    events.DelayEvents(1ms);
                     events.ScheduleEvent(EVENT_SLIME_SPRAY, 20s);
                     events.ScheduleEvent(EVENT_UNROOT, 0ms);
                     break;
                 case EVENT_HASTEN_INFECTIONS:
-                    if (infectionCooldown >= 8000)
+                    if (infectionCooldown >= 8s)
                     {
-                        infectionCooldown -= 2000;
+                        infectionCooldown -= 2s;
                         events.ScheduleEvent(EVENT_HASTEN_INFECTIONS, 90s);
                     }
                     break;
@@ -299,7 +299,7 @@ public:
                     events.ScheduleEvent(EVENT_MUTATED_INFECTION, infectionCooldown);
                     break;
                 case EVENT_ROTFACE_OOZE_FLOOD:
-                    if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+                    if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
                     {
                         professor->AI()->Talk(SAY_ROTFACE_OOZE_FLOOD);
                         me->CastSpell((Unit*)nullptr, oozeFloodSpells[_oozeFloodStage], true);
@@ -318,7 +318,7 @@ public:
                             minDist = -5.0f;
 
                         if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, minDist, true))
-                            if (Creature* professor = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_PROFESSOR_PUTRICIDE)))
+                            if (Creature* professor = instance->GetCreature(DATA_PROFESSOR_PUTRICIDE))
                                 professor->CastSpell(target, SPELL_VILE_GAS_H, true); // triggered, to skip LoS check
                     }
                     events.ScheduleEvent(EVENT_ROTFACE_VILE_GAS, 15s, 20s);
@@ -347,7 +347,7 @@ public:
         npc_little_oozeAI(Creature* creature) : ScriptedAI(creature), instance(creature->GetInstanceScript())
         {
             firstUpdate = true;
-            if (Creature* rotface = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_ROTFACE)))
+            if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                 rotface->AI()->JustSummoned(me);
         }
 
@@ -371,9 +371,10 @@ public:
 
         void JustDied(Unit* /*killer*/) override
         {
-            if (Creature* rotface = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_ROTFACE)))
+            if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                 rotface->AI()->SummonedCreatureDespawn(me);
-            me->DespawnOrUnsummon(0);
+
+            me->DespawnOrUnsummon(0ms);
         }
 
         void UpdateAI(uint32 diff) override
@@ -431,7 +432,7 @@ public:
         npc_big_oozeAI(Creature* creature) : ScriptedAI(creature), instance(creature->GetInstanceScript())
         {
             firstUpdate = true;
-            if (Creature* rotface = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_ROTFACE)))
+            if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                 rotface->AI()->JustSummoned(me);
         }
 
@@ -447,8 +448,9 @@ public:
 
         void JustDied(Unit* /*killer*/) override
         {
-            if (Creature* rotface = ObjectAccessor::GetCreature(*me, instance->GetGuidData(DATA_ROTFACE)))
+            if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                 rotface->AI()->SummonedCreatureDespawn(me);
+
             me->DespawnOrUnsummon();
         }
 
@@ -648,7 +650,7 @@ class spell_rotface_large_ooze_combine : public SpellScript
             GetCaster()->RemoveAurasDueToSpell(SPELL_LARGE_OOZE_BUFF_COMBINE);
             GetCaster()->RemoveAurasDueToSpell(SPELL_LARGE_OOZE_COMBINE);
             if (InstanceScript* instance = GetCaster()->GetInstanceScript())
-                if (Creature* rotface = ObjectAccessor::GetCreature(*GetCaster(), instance->GetGuidData(DATA_ROTFACE)))
+                if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                     if (rotface->IsAlive())
                     {
                         if (GetCaster()->IsCreature())
@@ -705,7 +707,7 @@ class spell_rotface_large_ooze_buff_combine : public SpellScript
                 GetCaster()->RemoveAurasDueToSpell(SPELL_LARGE_OOZE_BUFF_COMBINE);
                 GetCaster()->RemoveAurasDueToSpell(SPELL_LARGE_OOZE_COMBINE);
                 if (InstanceScript* instance = GetCaster()->GetInstanceScript())
-                    if (Creature* rotface = ObjectAccessor::GetCreature(*GetCaster(), instance->GetGuidData(DATA_ROTFACE)))
+                    if (Creature* rotface = instance->GetCreature(DATA_ROTFACE))
                         if (rotface->IsAlive())
                         {
                             if (GetCaster()->IsCreature())
@@ -798,7 +800,7 @@ class spell_rotface_unstable_ooze_explosion_suicide_aura : public AuraScript
         target->SetVisible(false);
         target->RemoveAllAuras();
         //target->ToCreature()->DespawnOrUnsummon();
-        target->ToCreature()->DespawnOrUnsummon(60000);
+        target->ToCreature()->DespawnOrUnsummon(60s);
     }
 
     void Register() override
@@ -846,7 +848,7 @@ public:
         {
             summons.DespawnAll();
             if (InstanceScript* _instance = me->GetInstanceScript())
-                if (Creature* rotface = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(DATA_ROTFACE)))
+                if (Creature* rotface = _instance->GetCreature(DATA_ROTFACE))
                     if (rotface->IsAlive())
                         rotface->AI()->Talk(SAY_PRECIOUS_DIES);
         }

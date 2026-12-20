@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -112,7 +112,10 @@ enum AcoreStrings
     LANG_PVPSTATS                       = 80,
     LANG_PVPSTATS_DISABLED              = 81,
     LANG_GENERIC_TWO_CURLIES_WITH_COLON = 82,
-    // Free 83 - 86
+    LANG_RBAC_HELP_ACC_LIST             = 83,
+    LANG_RBAC_HELP_ACC_GRANT            = 84,
+    LANG_RBAC_HELP_ACC_DENY             = 85,
+    LANG_RBAC_HELP_ACC_REVOKE           = 86,
 
     LANG_UNKNOWN_ERROR                  = 87,
     LANG_2FA_COMMANDS_NOT_SETUP         = 88,
@@ -217,7 +220,11 @@ enum AcoreStrings
     LANG_INVALID_GAMEOBJECT_TYPE        = 176,
     LANG_GAMEOBJECT_DAMAGED             = 177,
     LANG_GRID_POSITION                  = 178,
-    // 179-185 used in other client versions
+
+    LANG_ACCOUNT_FLAGS_PINFO            = 179,
+
+    // Free 180-185
+
     LANG_TRANSPORT_POSITION             = 186,
     LANG_PROFANITY_NAME                 = 187,
     LANG_2FA_SECRET_TOO_LONG            = 188,
@@ -667,6 +674,8 @@ enum AcoreStrings
 
     LANG_REWARDED                       = 602,
 
+    LANG_NPC_DO_ACTION                  = 603,
+
     // 603-704 - free
 
     LANG_WAIT_BEFORE_SPEAKING           = 705,
@@ -809,6 +818,7 @@ enum AcoreStrings
     LANG_NO_REASON                      = 35407,
     LANG_UNAUTHORIZED                   = 35408,
     LANG_PINFO_CHR_MAP_WITH_AREA        = 35409,
+    LANG_PINFO_CHR_ONLINETIME           = 35410,
 
     LANG_CHARACTER_GENDER_MALE          = 855,
     LANG_CHARACTER_GENDER_FEMALE        = 856,
@@ -974,7 +984,8 @@ enum AcoreStrings
     LANG_GUILD_INFO_EXTRA_INFO          = 1183,
     LANG_GUILD_INFO_RANKS               = 1184,
     LANG_GUILD_INFO_RANKS_LIST          = 1185,
-    // Room for more level 3              1186-1198 not used
+    LANG_COMMAND_BEASTMASTER_MODE       = 1186,
+    // Room for more level 3              1187-1198 not used
 
     // Debug commands
     LANG_DO_NOT_USE_6X_DEBUG_AREATRIGGER_LEFT = 1999,
@@ -1152,7 +1163,78 @@ enum AcoreStrings
     LANG_CMD_NO_DOOR_FOUND              = 5086,
     LANG_CMD_DOOR_OPENED                = 5087,
 
-    // Room for more strings    5088-9999
+    LANG_CMD_QUEST_STATUS               = 5088,
+    LANG_CMD_QUEST_UNAVAILABLE          = 5089,
+    LANG_CMD_QUEST_STATUS_DISABLED      = 5090,
+    LANG_CMD_QUEST_STATUS_ALREADY_DONE  = 5091,
+    LANG_CMD_QUEST_STATUS_CLASS         = 5092,
+    LANG_CMD_QUEST_STATUS_RACE          = 5093,
+    LANG_CMD_QUEST_STATUS_LOW_LEVEL     = 5094,
+    LANG_CMD_QUEST_STATUS_HIGH_LEVEL    = 5095,
+    LANG_CMD_QUEST_STATUS_SKILL         = 5096,
+    LANG_CMD_QUEST_STATUS_REPUTATION    = 5097,
+    LANG_CMD_QUEST_STATUS_PREV_QUEST    = 5098,
+    LANG_CMD_QUEST_STATUS_TIMED         = 5099,
+    LANG_CMD_QUEST_STATUS_EXCLUSIVE     = 5100,
+    LANG_CMD_QUEST_STATUS_NEXT_CHAIN    = 5101,
+    LANG_CMD_QUEST_STATUS_PREV_CHAIN    = 5102,
+    LANG_CMD_QUEST_STATUS_BREADCRUMB    = 5103,
+    LANG_CMD_QUEST_STATUS_DAY           = 5104,
+    LANG_CMD_QUEST_STATUS_WEEK          = 5105,
+    LANG_CMD_QUEST_STATUS_MONTH         = 5106,
+    LANG_CMD_QUEST_STATUS_SEASONAL      = 5107,
+    LANG_CMD_QUEST_STATUS_CONDITION     = 5108,
+    LANG_CMD_QUEST_STATUS_LOG_FULL      = 5109,
+    LANG_CMD_QUEST_STATUS_COND_DETAIL   = 5110,
+
+    // Battlefield commands
+    LANG_BF_NOT_FOUND                   = 5111,
+    LANG_BF_STARTED                     = 5112,
+    LANG_BF_STOPPED                     = 5113,
+    LANG_BF_SWITCHED                    = 5114,
+    LANG_BF_TIMER_SET                   = 5115,
+    LANG_BF_ENABLED                     = 5116,
+    LANG_BF_DISABLED                    = 5117,
+
+    LANG_RESETALL_HONOR                 = 5118,
+    LANG_RESETALL_ARENA                 = 5119,
+
+    // Battlefield queue display (.bf queue)
+    LANG_BF_QUEUE_HDR_WAR               = 5120,
+    LANG_BF_QUEUE_HDR_WAIT              = 5121,
+    LANG_BF_QUEUE_TEAM_HDR              = 5122,
+    LANG_BF_QUEUE_PLAYER_QUEUE          = 5123,
+    LANG_BF_QUEUE_PLAYER_INVITED        = 5124,
+    LANG_BF_QUEUE_PLAYER_WAR            = 5125,
+
+    // Autobroadcast commands
+    LANG_AUTOBROADCAST_LIST_HEADER      = 5126,
+    LANG_AUTOBROADCAST_LIST_ENTRY       = 5127,
+    LANG_AUTOBROADCAST_LIST_EMPTY       = 5128,
+    LANG_AUTOBROADCAST_ADD_SUCCESS      = 5129,
+    LANG_AUTOBROADCAST_REMOVE_SUCCESS   = 5130,
+    LANG_AUTOBROADCAST_NOT_FOUND        = 5131,
+    LANG_AUTOBROADCAST_LOCALE_SUCCESS   = 5132,
+    LANG_AUTOBROADCAST_LOCALE_ENTRY     = 5133,
+    LANG_AUTOBROADCAST_INVALID_LOCALE   = 5134,
+
+    // Mail commands
+    LANG_MAIL_LIST_HEADER               = 5135,
+    LANG_MAIL_LIST_ENTRY                = 5136,
+    LANG_MAIL_LIST_EMPTY                = 5137,
+    LANG_MAIL_RETURN_SUCCESS            = 5138,
+    LANG_MAIL_RETURN_NOT_FOUND          = 5139,
+    LANG_MAIL_RETURN_NOT_NORMAL         = 5140,
+    LANG_MAIL_RETURN_NO_SENDER          = 5141,
+    LANG_MAIL_RETURN_ALREADY_RETURNED   = 5142,
+    LANG_MAIL_RETURN_HOOK_BLOCKED       = 5143,
+
+    // Chat filter
+    LANG_CHATFILTER_EMOTE               = 5144,
+    LANG_CHATFILTER_SAY                 = 5145,
+    LANG_CHATFILTER_YELL                = 5146,
+
+    // Room for more strings    5147-9999
 
     // Level requirement notifications
     LANG_SAY_REQ                        = 6604,
@@ -1316,6 +1398,27 @@ enum AcoreStrings
     LANG_BAN_IP_YOUBANNEDMESSAGE_WORLD            = 11017,
     LANG_BAN_IP_YOUPERMBANNEDMESSAGE_WORLD        = 11018,
 
+    LANG_LFG_COOLDOWN_CLEARED                     = 11019,
+
+    LANG_COMMAND_SERVER_SET_SECURITY              = 11020,
+    LANG_COMMAND_SERVER_SET_SECURITY_ERROR        = 11021,
+    LANG_COMMAND_SERVER_INFO_SECURITY             = 11022,
+    LANG_COMMAND_SERVER_INFO_CHARACTERS_IN_WORLD  = 11023,
+    LANG_COMMAND_SERVER_INFO_PREVIOUS_ENDED       = 11024,
+    LANG_COMMAND_SERVER_INFO_PREVIOUS_RAN         = 11025,
+    LANG_COMMAND_SERVER_INFO_CRASH_RECOVERED      = 11026,
+    LANG_COMMAND_SERVER_INFO_CRASH_DURING         = 11027,
+    LANG_COMMAND_SERVER_INFO_SHUTDOWN_REASON      = 11028,
+    LANG_COMMAND_SERVER_INFO_TYPE_SHUTDOWN        = 11029,
+    LANG_COMMAND_SERVER_INFO_TYPE_RESTART         = 11030,
+    LANG_COMMAND_SERVER_INFO_TYPE_ERROR           = 11031,
+    LANG_COMMAND_SERVER_INFO_CONNECTED            = 11032,
+    LANG_COMMAND_SERVER_INFO_CONNECTED_QUEUE      = 11033,
+    LANG_COMMAND_SERVER_INFO_UPDATE_DIFF          = 11034,
+    LANG_COMMAND_SERVER_INFO_UPDATE_MEAN          = 11035,
+    LANG_COMMAND_SERVER_INFO_UPDATE_MEDIAN        = 11036,
+    LANG_COMMAND_SERVER_INFO_UPDATE_PERCENTILES   = 11037,
+
     LANG_MUTED_PLAYER                             = 30000, // Mute for player 2 hour
 
     // Instant Flight
@@ -1337,6 +1440,174 @@ enum AcoreStrings
     // 30087-30095 reserved for passive anticheat
 
     LANG_DEBUG_LFG_ON                             = 30096,
-    LANG_DEBUG_LFG_OFF                            = 30097
+    LANG_DEBUG_LFG_OFF                            = 30097,
+    LANG_DEBUG_LFG_CONF                           = 30098,
+
+    // debug loot command
+    LANG_DEBUG_LOOT_HEADER                        = 30099,
+    LANG_DEBUG_LOOT_ITEM                          = 30100,
+    LANG_DEBUG_LOOT_ITEM_QUEST                    = 30101,
+    LANG_DEBUG_LOOT_GOLD                          = 30102,
+    LANG_DEBUG_LOOT_EMPTY                         = 30103,
+    LANG_DEBUG_LOOT_INVALID_TYPE                  = 30104,
+    LANG_DEBUG_LOOT_NO_TEMPLATE                   = 30105,
+    LANG_DEBUG_LOOT_HEADER_MULTI                  = 30106,
+    LANG_DEBUG_LOOT_ITEM_MULTI                    = 30107,
+    LANG_DEBUG_LOOT_ITEM_QUEST_MULTI              = 30108,
+    LANG_DEBUG_LOOT_GOLD_MULTI                    = 30109,
+
+    // debug factionchange command (30110-30125)
+    LANG_DEBUG_FACTIONCHANGE_HEADER               = 30110,
+    LANG_DEBUG_FACTIONCHANGE_FLAG_FACTION          = 30111,
+    LANG_DEBUG_FACTIONCHANGE_FLAG_RACE             = 30112,
+    LANG_DEBUG_FACTIONCHANGE_FLAG_NONE             = 30113,
+    LANG_DEBUG_FACTIONCHANGE_GUILD_FAIL            = 30114,
+    LANG_DEBUG_FACTIONCHANGE_GUILD_OK              = 30115,
+    LANG_DEBUG_FACTIONCHANGE_ARENA_CAPTAIN_FAIL    = 30116,
+    LANG_DEBUG_FACTIONCHANGE_ARENA_CAPTAIN_OK      = 30117,
+    LANG_DEBUG_FACTIONCHANGE_MAIL_FAIL             = 30118,
+    LANG_DEBUG_FACTIONCHANGE_MAIL_OK               = 30119,
+    LANG_DEBUG_FACTIONCHANGE_AUCTION_FAIL          = 30120,
+    LANG_DEBUG_FACTIONCHANGE_AUCTION_OK            = 30121,
+    LANG_DEBUG_FACTIONCHANGE_GOLD_FAIL             = 30122,
+    LANG_DEBUG_FACTIONCHANGE_GOLD_OK               = 30123,
+    LANG_DEBUG_FACTIONCHANGE_GOLD_NOLIMIT          = 30124,
+    LANG_DEBUG_FACTIONCHANGE_NA                    = 30125,
+
+    // Achievement commands
+    LANG_ACHIEVEMENT_ADD_ONLINE                    = 30126,
+    LANG_ACHIEVEMENT_ADD_OFFLINE                   = 30127,
+
+    // Spawn group commands
+    LANG_SPAWNGROUP_SPAWN_SYSTEM_ERROR  = 35411,
+    LANG_SPAWNGROUP_SPAWN_SUCCESS       = 35412,
+    LANG_SPAWNGROUP_SPAWN_FAILED        = 35413,
+    LANG_SPAWNGROUP_DESPAWN_SYSTEM_ERROR = 35414,
+    LANG_SPAWNGROUP_DESPAWN_SUCCESS     = 35415,
+    LANG_SPAWNGROUP_DESPAWN_FAILED      = 35416,
+    LANG_LIST_RESPAWNS_CREATURE_HEADER  = 35419,
+    LANG_LIST_RESPAWNS_CREATURE_ENTRY   = 35420,
+    LANG_LIST_RESPAWNS_GO_HEADER        = 35421,
+    LANG_LIST_RESPAWNS_GO_ENTRY         = 35422,
+    LANG_LIST_RESPAWNS_LIMIT            = 35423,
+    LANG_SPAWNGROUP_NOT_FOUND           = 35424,
+
+    // Pool debug commands
+    LANG_POOL_NOT_FOUND                 = 35425,
+    LANG_POOL_INFO_HEADER               = 35426,
+    LANG_POOL_INFO_MEMBERS_HEADER       = 35427,
+    LANG_POOL_INFO_MEMBER               = 35428,
+    LANG_POOL_INFO_SUBPOOLS_HEADER      = 35429,
+    LANG_POOL_INFO_SUBPOOL              = 35430,
+    LANG_POOL_LOOKUP_IN_POOL            = 35431,
+    LANG_POOL_LOOKUP_NOT_IN_POOL        = 35432,
+    LANG_POOL_LOOKUP_USE_INFO           = 35433,
+    LANG_POOL_LOOKUP_NOTARGET           = 35434,
+
+    // Pet list command
+    LANG_PET_LIST_HEADER                = 35435,
+    LANG_PET_LIST_ENTRY                 = 35436,
+    LANG_PET_LIST_EMPTY                 = 35437,
+
+    // Pet delete command
+    LANG_PET_DELETE_NOT_FOUND           = 35438,
+    LANG_PET_DELETE_SUCCESS             = 35439,
+
+    LANG_CHARACTER_DELETED_LIST_LIMIT   = 35440,
+
+    // Respawn creature/gameobject by spawn GUID commands
+    LANG_RESPAWN_GUID_CREATURE_NOT_FOUND    = 35441,
+    LANG_RESPAWN_GUID_MAP_NOT_LOADED        = 35442,
+    LANG_RESPAWN_GUID_CREATURE_ALIVE        = 35443,
+    LANG_RESPAWN_GUID_CREATURE_QUEUED       = 35444,
+    LANG_RESPAWN_GUID_GAMEOBJECT_ACTIVE     = 35445,
+    LANG_RESPAWN_GUID_GAMEOBJECT_QUEUED     = 35446,
+    // 35447 is reserved for LANG_LIST_RESPAWNS_NO_MAP (list respawns command, defined at the end of this enum)
+    LANG_RESPAWN_GUID_GAMEOBJECT_NOT_FOUND  = 35448,
+
+    // Respawn creature/gameobject by entry commands
+    LANG_RESPAWN_ENTRY_CREATURE_NOT_FOUND    = 35449,
+    LANG_RESPAWN_ENTRY_GAMEOBJECT_NOT_FOUND  = 35450,
+    LANG_RESPAWN_ENTRY_CREATURE_QUEUED       = 35451,
+    LANG_RESPAWN_ENTRY_GAMEOBJECT_QUEUED     = 35452,
+
+    // List respawns console support
+    LANG_LIST_RESPAWNS_NO_MAP           = 35447,
+
+    // Pet rename command
+    LANG_PET_RENAME_INVALID             = 35453,
+    LANG_PET_RENAME_SUCCESS             = 35454,
+
+    // Wintergrasp shutdown deferral
+    LANG_WG_SHUTDOWN_DEFERRED           = 35455,
+
+    // npc showloot command
+    LANG_COMMAND_NOT_DEAD_OR_NO_LOOT    = 35456,
+    LANG_COMMAND_NPC_SHOWLOOT_HEADER    = 35457,
+    LANG_COMMAND_NPC_SHOWLOOT_MONEY     = 35458,
+    LANG_COMMAND_NPC_SHOWLOOT_ITEMS     = 35459,
+    LANG_COMMAND_NPC_SHOWLOOT_ENTRY     = 35460,
+    LANG_COMMAND_NPC_SHOWLOOT_QUEST     = 35461,
+
+    // Group invites toggle command
+    LANG_COMMAND_GROUP_INVITES_ACCEPTING = 35462,
+    LANG_COMMAND_GROUP_INVITES_ON        = 35463,
+    LANG_COMMAND_GROUP_INVITES_OFF       = 35464,
+
+    // Account flag command
+    LANG_ACCOUNT_FLAG_LIST_HEADER       = 35465,
+    LANG_ACCOUNT_FLAG_LIST_EMPTY        = 35466,
+    LANG_ACCOUNT_FLAG_INVALID           = 35467,
+    LANG_ACCOUNT_FLAG_RESERVED          = 35468,
+    LANG_ACCOUNT_FLAG_ADDED             = 35469,
+    LANG_ACCOUNT_FLAG_REMOVED           = 35470,
+
+    // Account info command
+    LANG_ACCOUNT_INFO_JOINDATE          = 35471,
+    LANG_ACCOUNT_INFO_EXPANSION         = 35472,
+    LANG_ACCOUNT_INFO_LOCK_COUNTRY      = 35473,
+    LANG_ACCOUNT_INFO_BANNED            = 35474,
+    LANG_ACCOUNT_INFO_CHARS             = 35475,
+    LANG_ACCOUNT_INFO_CHAR_ENTRY        = 35476,
+    LANG_ACCOUNT_INFO_NO_CHARS          = 35477,
+    LANG_ACCOUNT_INFO_CURRENT_IP        = 35478,
+    LANG_ACCOUNT_INFO_CHAR_OFFLINE      = 35479,
+
+    LANG_REMOVEITEM_NONE_LEFT           = 35480,
+    LANG_CHARACTER_ONLINE               = 35481,
+    LANG_CHARACTER_OFFLINE              = 35482,
+
+    LANG_ITEM_RESTORE_LIST_VENDORED     = 35483,
+    LANG_ITEM_RESTORE_LIST_DISENCHANTED = 35484,
+    LANG_ITEM_RESTORE_IN_BUYBACK        = 35485,
+
+    // Instance bind command
+    LANG_COMMAND_INST_BIND_NOT_FOUND     = 35486,
+    LANG_COMMAND_INST_BIND_ALREADY_BOUND = 35487,
+    LANG_COMMAND_INST_BIND_SUCCESS       = 35488,
+
+    LANG_CANNOT_SUMMON_PLAYER_TO_INST    = 35489,
+    LANG_CANNOT_SUMMON_BG_RAID_TO_INST   = 35490,
+
+    LANG_PACKETLOG_UNAVAILABLE          = 35491,
+
+    // Battleground template commands
+    LANG_BG_TEMPLATE_NOT_FOUND           = 35492,
+    LANG_BG_TEMPLATE_LIST_ENTRY          = 35493,
+    LANG_BG_TEMPLATE_SHOW                = 35494,
+    LANG_BG_TEMPLATE_SHOW_ALLIANCE_START = 35495,
+    LANG_BG_TEMPLATE_SHOW_HORDE_START    = 35496,
+    LANG_BG_TEMPLATE_INVALID_PLAYERS     = 35497,
+    LANG_BG_TEMPLATE_INVALID_LEVELS      = 35498,
+    LANG_BG_TEMPLATE_UPDATED             = 35499,
+    LANG_BG_TEMPLATE_LIST_HEADER         = 35500,
+    LANG_BG_TEMPLATE_LIST_ARENA_ENTRY    = 35501,
+    LANG_BG_TEMPLATE_SHOW_SCRIPT         = 35502,
+
+    // Channel owner notice fallback strings
+    LANG_CHANNEL_OWNER_NOBODY            = 35503,
+    LANG_CHANNEL_OWNER_NOT_FOUND         = 35504,
+
+    LANG_RACIAL_LANGUAGE_UNIVERSAL       = 35505
 };
 #endif

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -56,10 +56,29 @@ namespace WorldPackets
 
     namespace Strings
     {
+        bool ValidateUtf8Length(std::string const& value, std::size_t maxCharacters);
+
         struct RawBytes { static bool Validate(std::string const& /*value*/) { return true; } };
         template<std::size_t MaxBytesWithoutNullTerminator>
-        struct ByteSize { static bool Validate(std::string const& value) { return value.size() <= MaxBytesWithoutNullTerminator; } };
+        struct ByteSize
+        {
+            static bool Validate(std::string const& value)
+            {
+                if (value.size() > MaxBytesWithoutNullTerminator)
+                    throw InvalidStringValueException(value);
+
+                return true;
+            }
+        };
         struct Utf8 { static bool Validate(std::string const& value); };
+        template<std::size_t MaxCharacters>
+        struct Utf8Length
+        {
+            static bool Validate(std::string const& value)
+            {
+                return ValidateUtf8Length(value, MaxCharacters);
+            }
+        };
         struct Hyperlinks { static bool Validate(std::string const& value); };
         struct NoHyperlinks { static bool Validate(std::string const& value); };
     }

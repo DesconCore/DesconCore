@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -17,9 +17,9 @@
 
 #include "CreatureScript.h"
 #include "ScriptedCreature.h"
+#include "SpellScript.h"
 #include "SpellScriptLoader.h"
 #include "ruby_sanctum.h"
-#include "SpellScript.h"
 
 enum Texts
 {
@@ -33,9 +33,9 @@ enum Spells
 {
     SPELL_CONFLAGRATION         = 74452,
     SPELL_FLAME_BEACON          = 74453,
-    SPELL_CONFLAGRATION_MISSLE  = 74454,
+    SPELL_CONFLAGRATION_MISSILE = 74454,
     SPELL_ENRAGE                = 78722,
-    SPELL_FLAME_BREATH          = 74403,
+    SPELL_FLAME_BREATH          = 74403
 };
 
 enum Events
@@ -46,16 +46,18 @@ enum Events
     EVENT_CONFLAGRATION         = 4,
     EVENT_LAND_GROUND           = 5,
     EVENT_AIR_MOVEMENT          = 6,
-    EVENT_LAND_BACK             = 7,
-    EVENT_KILL_TALK             = 8
+    EVENT_LAND_BACK             = 7
 };
 
-enum Misc
+enum Points
 {
     POINT_FLIGHT                = 1,
     POINT_LAND                  = 2,
-    POINT_TAKEOFF               = 3,
+    POINT_TAKEOFF               = 3
+};
 
+enum Sounds
+{
     SOUND_ID_DEATH              = 17531
 };
 
@@ -66,9 +68,7 @@ public:
 
     struct boss_saviana_ragefireAI : public BossAI
     {
-        boss_saviana_ragefireAI(Creature* creature) : BossAI(creature, DATA_SAVIANA_RAGEFIRE)
-        {
-        }
+        boss_saviana_ragefireAI(Creature* creature) : BossAI(creature, DATA_SAVIANA_RAGEFIRE) { }
 
         void Reset() override
         {
@@ -109,6 +109,8 @@ public:
                     me->SetDisableGravity(false);
                     events.ScheduleEvent(EVENT_LAND_GROUND, 500ms);
                     break;
+                default:
+                    break;
             }
         }
 
@@ -119,13 +121,9 @@ public:
             me->SetHover(false);
         }
 
-        void KilledUnit(Unit*  /*victim*/) override
+        void KilledUnit(Unit* /*victim*/) override
         {
-            if (events.GetNextEventTime(EVENT_KILL_TALK) == 0)
-            {
-                Talk(SAY_KILL);
-                events.ScheduleEvent(EVENT_KILL_TALK, 6s);
-            }
+            Talk(SAY_KILL);
         }
 
         void UpdateAI(uint32 diff) override
@@ -140,38 +138,39 @@ public:
             switch (events.ExecuteEvent())
             {
                 case EVENT_FLIGHT:
-                    {
-                        me->SetReactState(REACT_PASSIVE);
-                        me->AttackStop();
-                        me->SetDisableGravity(true);
-                        me->GetMotionMaster()->MovePoint(POINT_TAKEOFF, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 6.0f, false);
-                        events.ScheduleEvent(EVENT_FLIGHT, 50s);
-                        events.DelayEvents(15s);
-                        events.ScheduleEvent(EVENT_AIR_MOVEMENT, 2s);
-                        break;
-                    }
+                    me->SetReactState(REACT_PASSIVE);
+                    me->AttackStop();
+                    me->SetDisableGravity(true);
+                    me->GetMotionMaster()->MovePoint(POINT_TAKEOFF, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 6.0f, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, false);
+                    events.ScheduleEvent(EVENT_FLIGHT, 50s);
+                    events.DelayEvents(15s);
+                    events.ScheduleEvent(EVENT_AIR_MOVEMENT, 2s);
+                    break;
                 case EVENT_CONFLAGRATION:
                     me->CastCustomSpell(SPELL_CONFLAGRATION, SPELLVALUE_MAX_TARGETS, RAID_MODE(3, 6, 3, 6), me, true);
                     break;
                 case EVENT_ENRAGE:
-                    me->CastSpell(me, SPELL_ENRAGE, false);
+                    DoCastSelf(SPELL_ENRAGE);
                     Talk(EMOTE_ENRAGED);
                     events.ScheduleEvent(EVENT_ENRAGE, 15s, 20s);
                     break;
                 case EVENT_FLAME_BREATH:
-                    me->CastSpell(me->GetVictim(), SPELL_FLAME_BREATH, false);
+                    DoCastVictim(SPELL_FLAME_BREATH);
                     events.ScheduleEvent(EVENT_FLAME_BREATH, 20s, 30s);
                     break;
                 case EVENT_AIR_MOVEMENT:
-                    me->GetMotionMaster()->MovePoint(POINT_FLIGHT, 3155.51f, 683.844f, 95.0f, false);
+                    me->GetMotionMaster()->MovePoint(POINT_FLIGHT, 3155.51f, 683.844f, 95.0f, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, false);
                     break;
                 case EVENT_LAND_BACK:
-                    me->GetMotionMaster()->MovePoint(POINT_LAND, 3151.07f, 636.443f, 80.0f, false);
+                    me->GetMotionMaster()->MovePoint(POINT_LAND, 3151.07f, 636.443f, 80.0f, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, false);
                     break;
                 case EVENT_LAND_GROUND:
                     me->SetReactState(REACT_AGGRESSIVE);
                     if (me->GetVictim())
-                        me->GetMotionMaster()->MoveChase(me->GetVictim());
+                        me->ResumeChasingVictim();
+
+                    break;
+                default:
                     break;
             }
 
@@ -191,14 +190,14 @@ class spell_saviana_conflagration_init : public SpellScript
 
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_FLAME_BEACON, SPELL_CONFLAGRATION_MISSLE });
+        return ValidateSpellInfo({ SPELL_FLAME_BEACON, SPELL_CONFLAGRATION_MISSILE });
     }
 
     void HandleDummy(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
         GetCaster()->CastSpell(GetHitUnit(), SPELL_FLAME_BEACON, true);
-        GetCaster()->CastSpell(GetHitUnit(), SPELL_CONFLAGRATION_MISSLE, true);
+        GetCaster()->CastSpell(GetHitUnit(), SPELL_CONFLAGRATION_MISSILE, true);
     }
 
     void Register() override

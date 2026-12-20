@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -29,10 +29,11 @@ char constexpr BankBagSlotPricesEntryfmt[] = "ni";
 char constexpr BarberShopStyleEntryfmt[] = "nixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxiii";
 char constexpr BattlemasterListEntryfmt[] = "niiiiiiiiixssssssssssssssssxiixx";
 char constexpr CharStartOutfitEntryfmt[] = "dbbbXiiiiiiiiiiiiiiiiiiiiiiiixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+char constexpr CharSectionsEntryfmt[] = "diiixxxiii";
 char constexpr CharTitlesEntryfmt[] = "nxssssssssssssssssxssssssssssssssssxi";
 char constexpr ChatChannelsEntryfmt[] = "nixssssssssssssssssxxxxxxxxxxxxxxxxxx"; // ChatChannelsEntryfmt, index not used (more compact store)
 char constexpr ChrClassesEntryfmt[] = "nxixssssssssssssssssxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxixii";
-char constexpr ChrRacesEntryfmt[] = "niixiixixxxxixssssssssssssssssxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxi";
+char constexpr ChrRacesEntryfmt[] = "niixiixixxxxiissssssssssssssssxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxi";
 char constexpr CinematicCameraEntryfmt[] = "nsiffff";
 char constexpr CinematicSequencesEntryfmt[] = "nxixxxxxxx";
 char constexpr CreatureDisplayInfofmt[] = "nixifxxxxxxxxxxx";
@@ -48,6 +49,7 @@ char constexpr DurabilityCostsfmt[] = "niiiiiiiiiiiiiiiiiiiiiiiiiiiii";
 char constexpr DurabilityQualityfmt[] = "nf";
 char constexpr EmotesEntryfmt[] = "nxxiiix";
 char constexpr EmotesTextEntryfmt[] = "nxixxxxxxxxxxxxxxxx";
+char constexpr EmotesTextSoundEntryfmt[] = "niiii";
 char constexpr FactionEntryfmt[] = "niiiiiiiiiiiiiiiiiiffixssssssssssssssssxxxxxxxxxxxxxxxxxx";
 char constexpr FactionTemplateEntryfmt[] = "niiiiiiiiiiiii";
 char constexpr GameObjectArtKitfmt[] = "nxxxxxxx";
@@ -55,18 +57,20 @@ char constexpr GameObjectDisplayInfofmt[] = "nsxxxxxxxxxxffffffx";
 char constexpr GemPropertiesEntryfmt[] = "nixxi";
 char constexpr GlyphPropertiesfmt[] = "niix";
 char constexpr GlyphSlotfmt[] = "nii";
-char constexpr GtBarberShopCostBasefmt[] = "df";
-char constexpr GtCombatRatingsfmt[] = "df";
-char constexpr GtChanceToMeleeCritBasefmt[] = "df";
-char constexpr GtChanceToMeleeCritfmt[] = "df";
-char constexpr GtChanceToSpellCritBasefmt[] = "df";
-char constexpr GtChanceToSpellCritfmt[] = "df";
-char constexpr GtNPCManaCostScalerfmt[] = "df";
+// The one-column gt*.dbc files are indexed by row; their gt*_dbc tables add that row as ID
+char constexpr GtDatabasefmt[] = "df";
+char constexpr GtBarberShopCostBasefmt[] = "f";
+char constexpr GtCombatRatingsfmt[] = "f";
+char constexpr GtChanceToMeleeCritBasefmt[] = "f";
+char constexpr GtChanceToMeleeCritfmt[] = "f";
+char constexpr GtChanceToSpellCritBasefmt[] = "f";
+char constexpr GtChanceToSpellCritfmt[] = "f";
+char constexpr GtNPCManaCostScalerfmt[] = "f";
 char constexpr GtOCTClassCombatRatingScalarfmt[] = "df";
-char constexpr GtOCTRegenHPfmt[] = "df";
+char constexpr GtOCTRegenHPfmt[] = "f";
 //char constexpr GtOCTRegenMPfmt[] = "f";
-char constexpr GtRegenHPPerSptfmt[] = "df";
-char constexpr GtRegenMPPerSptfmt[] = "df";
+char constexpr GtRegenHPPerSptfmt[] = "f";
+char constexpr GtRegenMPPerSptfmt[] = "f";
 char constexpr Holidaysfmt[] = "niiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiixxsiix";
 char constexpr Itemfmt[] = "niiiiiii";
 char constexpr ItemBagFamilyfmt[] = "nxxxxxxxxxxxxxxxxx";
@@ -85,8 +89,8 @@ char constexpr MailTemplateEntryfmt[] = "nxxxxxxxxxxxxxxxxxssssssssssssssssx";
 char constexpr MapEntryfmt[] = "nxiixssssssssssssssssxixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxixiffxixi";
 char constexpr MapDifficultyEntryfmt[] = "diisxxxxxxxxxxxxxxxxiix";
 char constexpr MovieEntryfmt[] = "nxx";
-char constexpr NamesReservedfmt[] = "xsx";
-char constexpr NamesProfanityfmt[] = "xsx";
+char constexpr NamesReservedfmt[] = "xsi";
+char constexpr NamesProfanityfmt[] = "xsi";
 char constexpr OverrideSpellDatafmt[] = "niiiiiiiiiix";
 char constexpr PowerDisplayfmt[] = "nixxxx";
 char constexpr QuestSortEntryfmt[] = "nxxxxxxxxxxxxxxxxx";

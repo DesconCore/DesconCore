@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -19,15 +19,28 @@
 #include "ArenaTeam.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
+#include "MailMgr.h"
+#include "Opcodes.h"
 #include "Player.h"
 #include "Timer.h"
 #include "World.h"
+#include "WorldPacket.h"
+#include "WorldSessionMgr.h"
+#include <algorithm>
+#include <limits>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
     std::unordered_map<ObjectGuid, CharacterCacheEntry> _characterCacheStore;
     std::unordered_map<std::string, CharacterCacheEntry*> _characterCacheByNameStore;
+
+    // Names of characters being created. Locked because the creation can end in a callback run by a map thread,
+    // once its session has entered the world.
+    std::unordered_set<std::string> _reservedCharacterNames;
+    std::mutex _reservedCharacterNamesLock;
 }
 
 CharacterCache* CharacterCache::instance()
@@ -76,15 +89,7 @@ void CharacterCache::LoadCharacterCacheStorage()
             fields[4].Get<uint8>() /*gender*/, fields[3].Get<uint8>() /*race*/, fields[5].Get<uint8>() /*class*/, fields[6].Get<uint8>() /*level*/);
     } while (result->NextRow());
 
-    QueryResult mailCountResult = CharacterDatabase.Query("SELECT receiver, COUNT(receiver) FROM mail GROUP BY receiver");
-    if (mailCountResult)
-    {
-        do
-        {
-            Field* fields = mailCountResult->Fetch();
-            UpdateCharacterMailCount(ObjectGuid(HighGuid::Player, fields[0].Get<uint32>()), static_cast<int8>(fields[1].Get<uint64>()), true);
-        } while (mailCountResult->NextRow());
-    }
+    sMailMgr->LoadMailCounts();
 
     LOG_INFO("server.loading", ">> Loaded Character Infos For {} Characters in {} ms", _characterCacheStore.size(), GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
@@ -105,15 +110,7 @@ void CharacterCache::RefreshCacheEntry(uint32 lowGuid)
         AddCharacterCacheEntry(ObjectGuid::Create<HighGuid::Player>(fields[0].Get<uint32>()) /*guid*/, fields[2].Get<uint32>() /*account*/, fields[1].Get<std::string>() /*name*/, fields[4].Get<uint8>() /*gender*/, fields[3].Get<uint8>() /*race*/, fields[5].Get<uint8>() /*class*/, fields[6].Get<uint8>() /*level*/);
     } while (result->NextRow());
 
-    QueryResult mailCountResult = CharacterDatabase.Query("SELECT receiver, COUNT(receiver) FROM mail WHERE receiver = {} GROUP BY receiver", lowGuid);
-    if (mailCountResult)
-    {
-        do
-        {
-            Field* fields = mailCountResult->Fetch();
-            UpdateCharacterMailCount(ObjectGuid(HighGuid::Player, fields[0].Get<uint32>()), static_cast<int8>(fields[1].Get<uint64>()), true);
-        } while (mailCountResult->NextRow());
-    }
+    sMailMgr->RecountMailCount(lowGuid);
 }
 
 /*
@@ -164,12 +161,13 @@ void CharacterCache::UpdateCharacterData(ObjectGuid const& guid, std::string con
         itr->second.Race = *race;
     }
 
-    //WorldPackets::Misc::InvalidatePlayer packet(guid);
-    //sWorld->SendGlobalMessage(packet.Write());
-
     // Correct name -> pointer storage
     _characterCacheByNameStore.erase(oldName);
     _characterCacheByNameStore[name] = &itr->second;
+
+    WorldPacket data(SMSG_INVALIDATE_PLAYER, 8);
+    data << guid;
+    sWorldSessionMgr->SendGlobalMessage(&data);
 }
 
 void CharacterCache::UpdateCharacterLevel(ObjectGuid const& guid, uint8 level)
@@ -216,27 +214,25 @@ void CharacterCache::UpdateCharacterArenaTeamId(ObjectGuid const& guid, uint8 sl
     itr->second.ArenaTeamId[slot] = arenaTeamId;
 }
 
-void CharacterCache::UpdateCharacterMailCount(ObjectGuid const& guid, int8 count, bool update)
+void CharacterCache::UpdateCharacterMailCount(ObjectGuid const& guid, int32 count, bool update)
 {
     auto itr = _characterCacheStore.find(guid);
     if (itr == _characterCacheStore.end())
-    {
         return;
-    }
+
+    constexpr int32 maxCount = std::numeric_limits<uint16>::max();
 
     if (update)
     {
-        itr->second.MailCount = count;
+        itr->second.MailCount = static_cast<uint16>(std::clamp<int32>(count, 0, maxCount));
         return;
     }
 
-    // Let's be safe and prevent overflow
-    if (!itr->second.MailCount && count < 0)
-    {
-        return;
-    }
+    int32 newCount = static_cast<int32>(itr->second.MailCount) + count;
+    if (newCount < 0)
+        LOG_WARN("entities.player", "CharacterCache::UpdateCharacterMailCount: mail count for {} would go negative ({}), a mail insert was not reported; clamping to 0", guid.ToString(), newCount);
 
-    itr->second.MailCount += count;
+    itr->second.MailCount = static_cast<uint16>(std::clamp(newCount, 0, maxCount));
 }
 
 void CharacterCache::UpdateCharacterGroup(ObjectGuid const& guid, ObjectGuid groupGUID)
@@ -278,6 +274,21 @@ CharacterCacheEntry const* CharacterCache::GetCharacterCacheByName(std::string c
     }
 
     return nullptr;
+}
+
+bool CharacterCache::ReserveCharacterName(std::string const& name)
+{
+    if (GetCharacterGuidByName(name))
+        return false;
+
+    std::lock_guard<std::mutex> lock(_reservedCharacterNamesLock);
+    return _reservedCharacterNames.insert(name).second;
+}
+
+void CharacterCache::ReleaseCharacterName(std::string const& name)
+{
+    std::lock_guard<std::mutex> lock(_reservedCharacterNamesLock);
+    _reservedCharacterNames.erase(name);
 }
 
 ObjectGuid CharacterCache::GetCharacterGuidByName(std::string const& name) const

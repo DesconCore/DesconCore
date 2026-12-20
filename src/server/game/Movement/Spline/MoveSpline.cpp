@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -60,7 +60,7 @@ namespace Movement
             }
 
             if (splineflags.orientationInversed)
-                c.orientation = -c.orientation;
+                c.orientation = Position::NormalizeOrientation(c.orientation + float(M_PI));
         }
         return c;
     }
@@ -119,20 +119,19 @@ namespace Movement
         int32 _time;
     };
 
-    void MoveSpline::init_spline(const MoveSplineInitArgs& args)
+    void MoveSpline::init_spline(MoveSplineInitArgs const& args)
     {
         const SplineBase::EvaluationMode modes[2] = {SplineBase::ModeLinear, SplineBase::ModeCatmullrom};
         if (args.flags.cyclic)
         {
-            uint32 cyclic_point = 0;
-            // MoveSplineFlag::Enter_Cycle support dropped
-            //if (splineflags & SPLINEFLAG_ENTER_CYCLE)
-            //cyclic_point = 1;   // shouldn't be modified, came from client
-            spline.init_cyclic_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()], cyclic_point);
+            // A cycle is entered through its first vertex, which the client drops once the first cycle is done
+            // (Enter_Cycle). The seam has to match, or the lap the server runs drifts from the one players see.
+            uint32 cyclic_point = args.flags.enter_cycle ? 1 : 0;
+            spline.init_cyclic_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()], cyclic_point, args.initialOrientation);
         }
         else
         {
-            spline.init_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()]);
+            spline.init_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()], args.initialOrientation);
         }
 
         // init spline timestamps
@@ -162,10 +161,12 @@ namespace Movement
         m_Id = args.splineId;
         point_Idx_offset = args.path_Idx_offset;
         initialOrientation = args.initialOrientation;
+        VehicleExitVoluntary = args.VehicleExitVoluntary;
 
         time_passed = 0;
         vertical_acceleration = 0.f;
         effect_start_time = 0;
+        velocity = args.velocity;
 
         // Check if its a stop spline
         if (args.flags.done)
@@ -190,8 +191,8 @@ namespace Movement
     }
 
     MoveSpline::MoveSpline() : m_Id(0), time_passed(0),
-        vertical_acceleration(0.f), initialOrientation(0.f), effect_start_time(0), point_Idx(0), point_Idx_offset(0),
-        onTransport(false)
+        vertical_acceleration(0.f), initialOrientation(0.f), velocity(0.f), effect_start_time(0), point_Idx(0), point_Idx_offset(0),
+        VehicleExitVoluntary(false), onTransport(false)
     {
         splineflags.done = true;
     }
@@ -273,6 +274,41 @@ namespace Movement
                     point_Idx = spline.first();
                     time_passed = time_passed % Duration();
                     result = Movement::MoveSpline::UpdateResult(Result_NextCycle | Result_JustArrived);
+
+                    // Remove first point from the path after one full cycle.
+                    // That point was the position of the unit prior to entering the cycle and it shouldn't be repeated with continuous cycles.
+                    if (splineflags.enter_cycle)
+                    {
+                        splineflags.enter_cycle = false;
+
+                        MoveSplineInitArgs args{ (size_t)spline.getPointCount() };
+                        args.path.assign(spline.getPoints().begin() + spline.first() + 1, spline.getPoints().begin() + spline.last());
+                        args.facing = facing;
+                        args.flags = splineflags;
+                        args.path_Idx_offset = point_Idx_offset;
+                        // MoveSplineFlag::Parabolic | MoveSplineFlag::Animation not supported currently
+                            //args.parabolic_amplitude = ?;
+                            //args.time_perc = ?;
+                        args.splineId = m_Id;
+                        args.initialOrientation = initialOrientation;
+                        args.velocity = 1.0f; // Calculated below
+                        args.HasVelocity = true;
+                        args.TransformForTransport = onTransport;
+                        if (args.Validate(nullptr))
+                        {
+                            // New cycle should preserve previous cycle's duration for some weird reason, even though
+                            // the path is really different now. Blizzard is weird. Or this was just a simple oversight.
+                            // Since our splines precalculate length with velocity in mind, if we want to find the desired
+                            // velocity, we have to make a fake spline, calculate its duration and then compare it to the
+                            // desired duration, thus finding out how much the velocity has to be increased for them to match.
+                            MoveSpline tempSpline;
+                            tempSpline.Initialize(args);
+                            args.velocity = (float)tempSpline.Duration() / Duration();
+
+                            if (args.Validate(nullptr))
+                                init_spline(args);
+                        }
+                    }
                 }
                 else
                 {

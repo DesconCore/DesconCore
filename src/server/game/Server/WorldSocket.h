@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -25,7 +25,9 @@
 #include "Util.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+#include <atomic>
 #include <boost/asio/ip/tcp.hpp>
+#include <cstddef>
 
 using boost::asio::ip::tcp;
 
@@ -65,29 +67,46 @@ struct ClientPktHeader
 };
 #pragma pack(pop)
 
-struct AuthSession;
+struct ClientAuthSession;
 
-class AC_GAME_API WorldSocket : public Socket<WorldSocket>
+class AC_GAME_API WorldSocket final : public Socket<WorldSocket>
 {
     typedef Socket<WorldSocket> BaseSocket;
 
 public:
-    WorldSocket(tcp::socket&& socket);
+    static constexpr uint32 DEFAULT_MAX_RECV_QUEUE_PACKETS = 2000;
+    static constexpr std::size_t DEFAULT_MAX_RECV_QUEUE_BYTES = 1024 * 1024;
+    static constexpr std::size_t DEFAULT_MAX_SEND_QUEUE_BYTES = BaseSocket::DEFAULT_MAX_WRITE_QUEUE_BYTES;
+    static constexpr uint32 DEFAULT_PRE_AUTH_TIMEOUT = 30;
+
+    WorldSocket(IoContextTcpSocket&& socket);
     ~WorldSocket();
 
     WorldSocket(WorldSocket const& right) = delete;
     WorldSocket& operator=(WorldSocket const& right) = delete;
 
     void Start() override;
-    bool Update() override;
+    bool Update() final;
 
     void SendPacket(WorldPacket const& packet);
 
     void SetSendBufferSize(std::size_t sendBufferSize) { _sendBufferSize = sendBufferSize; }
+    void SetMaxRecvQueuePackets(uint32 maxRecvQueuePackets) { _maxRecvQueuePackets = maxRecvQueuePackets; }
+    void SetMaxRecvQueueBytes(std::size_t maxRecvQueueBytes) { _maxRecvQueueBytes = maxRecvQueueBytes; }
+    void SetMaxSendQueueBytes(std::size_t maxSendQueueBytes)
+    {
+        _maxSendQueueBytes = maxSendQueueBytes;
+        SetMaxWriteQueueBytes(maxSendQueueBytes);
+    }
+
+    [[nodiscard]] std::size_t GetBufferQueueBytes() const { return _bufferQueueBytes.load(std::memory_order_relaxed); }
+
+    bool IsLoggingPackets() const { return _loggingPackets; }
+    void SetPacketLogging(bool state) { _loggingPackets = state; }
 
 protected:
     void OnClose() override;
-    void ReadHandler() override;
+    SocketReadCallbackResult ReadHandler() final;
     bool ReadHeaderHandler();
 
     enum class ReadDataHandlerResult
@@ -110,7 +129,7 @@ private:
     void SendPacketAndLogOpcode(WorldPacket const& packet);
     void HandleSendAuthSession();
     void HandleAuthSession(WorldPacket& recvPacket);
-    void HandleAuthSessionCallback(std::shared_ptr<AuthSession> authSession, PreparedQueryResult result);
+    void HandleAuthSessionCallback(std::shared_ptr<ClientAuthSession> authSession, PreparedQueryResult result);
     void LoadSessionPermissionsCallback(PreparedQueryResult result);
     void SendAuthResponseError(uint8 code);
 
@@ -129,10 +148,17 @@ private:
     MessageBuffer _headerBuffer;
     MessageBuffer _packetBuffer;
     MPSCQueue<EncryptableAndCompressiblePacket, &EncryptableAndCompressiblePacket::SocketQueueLink> _bufferQueue;
+    std::atomic<std::size_t> _bufferQueueBytes{0};
     std::size_t _sendBufferSize;
+    uint32 _maxRecvQueuePackets;
+    std::size_t _maxRecvQueueBytes;
+    std::size_t _maxSendQueueBytes;
+    std::atomic<bool> _sendQueueLimitLogged{false};
 
     QueryCallbackProcessor _queryProcessor;
     std::string _ipCountry;
+
+    bool _loggingPackets;
 };
 
 #endif

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,8 +18,27 @@
 #ifndef ACORE_SPELLAURADEFINES_H
 #define ACORE_SPELLAURADEFINES_H
 
+#include "Define.h"
+#include <array>
+#include <limits>
+
 #define MAX_AURAS 255                                        // Client Limit
 #define MAX_AURAS_GROUP_UPDATE 64                            // Limit of SMSG_PARY_MEMBER_STATS_FULL and SMSG_PARTY_MEMBER_STATS
+
+// One entry of a party member's (or its pet's) aura list in SMSG_PARTY_MEMBER_STATS(_FULL)
+struct PartyMemberAura
+{
+    uint32 SpellId = 0;
+    uint8 Flags = 0;
+
+    bool operator==(PartyMemberAura const&) const = default;
+};
+
+// The client keeps the list packed: it stops reading at the first empty entry
+typedef std::array<PartyMemberAura, MAX_AURAS_GROUP_UPDATE> PartyMemberAuraList;
+
+// An entry the viewers may still hold from before (another pet, before a relog or group join): always resent
+constexpr PartyMemberAura PARTY_MEMBER_AURA_UNKNOWN = { std::numeric_limits<uint32>::max(), 0 };
 
 enum AURA_FLAGS
 {
@@ -281,7 +300,7 @@ enum AuraType
     SPELL_AURA_HASTE_RANGED                                 = 218,
     SPELL_AURA_MOD_MANA_REGEN_FROM_STAT                     = 219,
     SPELL_AURA_MOD_RATING_FROM_STAT                         = 220,
-    SPELL_AURA_IGNORED                                      = 221,
+    SPELL_AURA_MOD_DETAUNT                                  = 221,
     SPELL_AURA_222                                          = 222,
     SPELL_AURA_RAID_PROC_FROM_CHARGE                        = 223,
     SPELL_AURA_224                                          = 224,
@@ -329,7 +348,7 @@ enum AuraType
     SPELL_AURA_266                                          = 266,
     SPELL_AURA_MOD_IMMUNE_AURA_APPLY_SCHOOL                 = 267,
     SPELL_AURA_MOD_ATTACK_POWER_OF_STAT_PERCENT             = 268,
-    SPELL_AURA_MOD_IGNORE_TARGET_RESIST                     = 269,
+    SPELL_AURA_MOD_IGNORE_TARGET_RESIST_MODIFIERS           = 269,  // Sanctified Wrath, reduces effectiveness of a target's damage reduction effects like Shield Wall
     SPELL_AURA_MOD_ABILITY_IGNORE_TARGET_RESIST             = 270,  // Possibly need swap vs 195 aura used only in 1 spell Chaos Bolt Passive
     SPELL_AURA_MOD_DAMAGE_FROM_CASTER                       = 271,
     SPELL_AURA_IGNORE_MELEE_RESET                           = 272,

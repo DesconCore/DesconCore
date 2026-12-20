@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -30,7 +30,7 @@ enum Says
     SAY_COUNCIL_ENRAGE                  = 1,
     SAY_COUNCIL_SPECIAL                 = 2,
     SAY_COUNCIL_SLAY                    = 3,
-    SAY_COUNCIL_DEATH                   = 4
+    SAY_COUNCIL_DEATH                   = 5
 };
 
 enum Spells
@@ -98,7 +98,6 @@ enum Misc
     EVENT_SPELL_VANISH_OUT              = 31,
     EVENT_SPELL_ENRAGE                  = 32,
 
-    EVENT_KILL_TALK                     = 100
 };
 
 class VerasEnvenom : public BasicEvent
@@ -110,10 +109,11 @@ public:
     {
         if (Player* target = ObjectAccessor::GetPlayer(_owner, _targetGUID))
         {
-            target->m_clientGUIDs.insert(_owner.GetGUID());
+            // @todo: wtf? this is wrong but I cba looking into it.
+            target->GetObjectVisibilityContainer().LinkWorldObjectVisibility(&_owner);
             _owner.CastSpell(target, SPELL_ENVENOM, true);
             target->RemoveAurasDueToSpell(SPELL_DEADLY_POISON);
-            target->m_clientGUIDs.erase(_owner.GetGUID());
+            target->GetObjectVisibilityContainer().UnlinkWorldObjectVisibility(&_owner);
         }
         return true;
     }
@@ -143,6 +143,12 @@ struct boss_illidari_council : public BossAI
     {
         if (param == ACTION_START_ENCOUNTER)
         {
+            if (instance->GetBossState(DATA_ILLIDARI_COUNCIL) != NOT_STARTED)
+                return;
+
+            // Set before pulling the members in, their aggro calls back into here
+            instance->SetBossState(DATA_ILLIDARI_COUNCIL, IN_PROGRESS);
+
             if (!me->isActiveObject())
                 me->setActive(true);
 
@@ -159,7 +165,7 @@ struct boss_illidari_council : public BossAI
             {
                 if (Creature* member = instance->GetCreature(i))
                 {
-                    if (!spoken && (roll_chance_i(33) || i == 3))
+                    if (!spoken && (roll_chance_i(33) || i == DATA_VERAS_DARKSHADOW))
                     {
                         spoken = true;
                         member->AI()->Talk(SAY_COUNCIL_AGGRO);
@@ -261,11 +267,7 @@ struct boss_illidari_council_memberAI : public ScriptedAI
 
     void KilledUnit(Unit*) override
     {
-        if (events.GetNextEventTime(EVENT_KILL_TALK) == 0)
-        {
-            Talk(SAY_COUNCIL_SLAY);
-            events.ScheduleEvent(EVENT_KILL_TALK, 6s);
-        }
+        Talk(SAY_COUNCIL_SLAY);
     }
 
     void JustDied(Unit*) override
@@ -523,7 +525,7 @@ struct boss_lady_malande : public boss_illidari_council_memberAI
             events.ScheduleEvent(EVENT_SPELL_REFLECTIVE_SHIELD, 40s);
             break;
         case EVENT_SPELL_DIVINE_WRATH:
-            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 100.0f))
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 100.0f, true))
                 me->CastSpell(target, SPELL_DIVINE_WRATH);
             events.ScheduleEvent(EVENT_SPELL_DIVINE_WRATH, 20s);
             break;
@@ -581,7 +583,7 @@ struct boss_veras_darkshadow : public boss_illidari_council_memberAI
             break;
         }
 
-        if (events.GetNextEventTime(EVENT_SPELL_VANISH_OUT) == 0)
+        if (!events.HasTimeUntilEvent(EVENT_SPELL_VANISH_OUT))
             DoMeleeAttackIfReady();
     }
 };
@@ -608,20 +610,18 @@ class spell_illidari_council_empyreal_balance : public SpellScript
 
     bool Load() override
     {
-        _targetCount = 0;
         return GetCaster()->IsCreature();
     }
 
     void HandleDummy(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
-        if (GetHitUnit())
-            _targetCount++;
     }
 
     void HandleAfterCast()
     {
-        if (_targetCount != 4)
+        int32 targetCount = GetUnitTargetCountForEffect(EFFECT_0);
+        if (targetCount != 4)
         {
             GetCaster()->ToCreature()->AI()->EnterEvadeMode();
             return;
@@ -631,8 +631,8 @@ class spell_illidari_council_empyreal_balance : public SpellScript
         for (std::list<TargetInfo>::const_iterator ihit = targetsInfo->begin(); ihit != targetsInfo->end(); ++ihit)
             if (Creature* target = ObjectAccessor::GetCreature(*GetCaster(), ihit->targetGUID))
             {
-                target->SetMaxHealth(GetCaster()->GetMaxHealth() / _targetCount);
-                target->SetHealth(GetCaster()->GetHealth() / _targetCount);
+                target->SetMaxHealth(GetCaster()->GetMaxHealth() / targetCount);
+                target->SetHealth(GetCaster()->GetHealth() / targetCount);
                 target->LowerPlayerDamageReq(target->GetMaxHealth());
             }
     }
@@ -642,9 +642,6 @@ class spell_illidari_council_empyreal_balance : public SpellScript
         OnEffectHitTarget += SpellEffectFn(spell_illidari_council_empyreal_balance::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
         AfterCast += SpellCastFn(spell_illidari_council_empyreal_balance::HandleAfterCast);
     }
-
-private:
-    uint8 _targetCount;
 };
 
 class spell_illidari_council_empyreal_equivalency : public SpellScript
@@ -653,26 +650,24 @@ class spell_illidari_council_empyreal_equivalency : public SpellScript
 
     bool Load() override
     {
-        _targetCount = 0;
         return GetCaster()->IsCreature();
     }
 
     void HandleDummy(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
-        if (GetHitUnit())
-            _targetCount++;
     }
 
     void HandleAfterCast()
     {
-        if (_targetCount != 4)
+        int32 targetCount = GetUnitTargetCountForEffect(EFFECT_0);
+        if (targetCount != 4)
             return;
 
         auto const* targetsInfo = GetSpell()->GetUniqueTargetInfo();
         for (std::list<TargetInfo>::const_iterator ihit = targetsInfo->begin(); ihit != targetsInfo->end(); ++ihit)
             if (Creature* target = ObjectAccessor::GetCreature(*GetCaster(), ihit->targetGUID))
-                target->SetHealth(GetCaster()->GetHealth() / _targetCount);
+                target->SetHealth(GetCaster()->GetHealth() / targetCount);
     }
 
     void Register() override
@@ -680,9 +675,6 @@ class spell_illidari_council_empyreal_equivalency : public SpellScript
         OnEffectHitTarget += SpellEffectFn(spell_illidari_council_empyreal_equivalency::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
         AfterCast += SpellCastFn(spell_illidari_council_empyreal_equivalency::HandleAfterCast);
     }
-
-private:
-    uint8 _targetCount;
 };
 
 class spell_illidari_council_reflective_shield_aura : public AuraScript
@@ -770,7 +762,7 @@ class spell_illidari_council_deadly_strike_aura : public AuraScript
         if (Unit* target = GetUnitOwner()->GetAI()->SelectTarget(SelectTargetMethod::Random, 0, 100.0f, true))
         {
             GetUnitOwner()->CastSpell(target, GetSpellInfo()->Effects[effect->GetEffIndex()].TriggerSpell, true);
-            GetUnitOwner()->m_Events.AddEvent(new VerasEnvenom(*GetUnitOwner(), target->GetGUID()), GetUnitOwner()->m_Events.CalculateTime(urand(1500, 3500)));
+            GetUnitOwner()->m_Events.AddEventAtOffset(new VerasEnvenom(*GetUnitOwner(), target->GetGUID()), randtime(1500ms, 3500ms));
         }
     }
 

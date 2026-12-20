@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -56,15 +56,11 @@ enum Creatures
 
 struct npc_kilrek : public ScriptedAI
 {
-    npc_kilrek(Creature* creature) : ScriptedAI(creature)
-    {
-        instance = creature->GetInstanceScript();
-    }
+    npc_kilrek(Creature* creature) : ScriptedAI(creature) { }
 
     void Reset() override
     {
         _scheduler.CancelAll();
-        TerestianGUID.Clear();
     }
 
     void JustEngagedWith(Unit* /*who*/) override
@@ -79,16 +75,8 @@ struct npc_kilrek : public ScriptedAI
 
     void JustDied(Unit* /*killer*/) override
     {
-        ObjectGuid TerestianGuid = instance->GetGuidData(DATA_TERESTIAN);
-        if (TerestianGuid)
-        {
-            Unit* Terestian = ObjectAccessor::GetUnit(*me, TerestianGuid);
-            if (Terestian && Terestian->IsAlive())
-            {
-                DoCast(Terestian, SPELL_BROKEN_PACT, true);
-            }
-        }
-        me->DespawnOrUnsummon(15000);
+        DoCastAOE(SPELL_BROKEN_PACT, true);
+        me->DespawnOrUnsummon(15s);
     }
 
     void UpdateAI(uint32 diff) override
@@ -105,8 +93,6 @@ struct npc_kilrek : public ScriptedAI
 
 private:
     TaskScheduler _scheduler;
-    InstanceScript* instance;
-    ObjectGuid TerestianGUID;
 };
 
 struct npc_demon_chain : public ScriptedAI
@@ -147,12 +133,7 @@ private:
 struct boss_terestian_illhoof : public BossAI
 {
     boss_terestian_illhoof(Creature* creature) : BossAI(creature, DATA_TERESTIAN)
-    {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
+    {    }
 
     void Reset() override
     {
@@ -163,7 +144,7 @@ struct boss_terestian_illhoof : public BossAI
     void SummonKilrek()
     {
         me->RemoveAurasDueToSpell(SPELL_BROKEN_PACT);
-        DoCastSelf(SPELL_SUMMON_IMP);
+        DoCastSelf(SPELL_SUMMON_IMP, true);
     }
 
     void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
@@ -176,10 +157,10 @@ struct boss_terestian_illhoof : public BossAI
         }
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
+        BossAI::JustEngagedWith(who);
         Talk(SAY_AGGRO);
-        DoZoneInCombat();
         scheduler.Schedule(30s, [this](TaskContext context)
         {
             if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 100.0f, true, false))
@@ -204,7 +185,7 @@ struct boss_terestian_illhoof : public BossAI
             DoCastAOE(SPELL_FIENDISH_PORTAL_1);
         }).Schedule(10min, [this](TaskContext /*context*/)
         {
-            DoCastSelf(SPELL_BERSERK);
+            DoCastSelf(SPELL_BERSERK, true);
         });
     }
 

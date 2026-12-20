@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -17,6 +17,7 @@
 
 #include "AchievementCriteriaScript.h"
 #include "CreatureScript.h"
+#include "GameObjectAI.h"
 #include "GameObjectScript.h"
 #include "PassiveAI.h"
 #include "Player.h"
@@ -24,1160 +25,1582 @@
 #include "ScriptedGossip.h"
 #include "SpellAuras.h"
 #include "SpellScript.h"
-#include "WaypointMgr.h"
+#include "SpellScriptLoader.h"
+#include "TaskScheduler.h"
 #include "ulduar.h"
 
-enum Spells
+enum RazorscaleSpells
 {
     // Razorscale
-    SPELL_FLAMEBUFFET_10                    = 64016,
-    SPELL_FLAMEBUFFET_25                    = 64023,
-    SPELL_FIREBALL                          = 63815,
-    SPELL_WINGBUFFET                        = 62666,
-    SPELL_FLAMEBREATH_10                    = 63317,
-    SPELL_FLAMEBREATH_25                    = 64021,
-    SPELL_FUSEARMOR                         = 64771,
-    SPELL_FUSED_ARMOR                       = 64774, // Applied on 5th stack of SPELL_FUSEARMOR
-    SPELL_DEVOURINGFLAME                    = 63236,
-    SPELL_BERSERK                           = 47008,
+    SPELL_FLAME_BUFFET = 64016,
+    SPELL_FLAME_BREATH = 63317,
+    SPELL_FLAME_BREATH_25 = 64021,
+    SPELL_WING_BUFFET = 62666,
+    SPELL_FIREBALL = 63815,
+    SPELL_FIREBOLT = 62669,
+    SPELL_DEVOURING_FLAME = 63236,
+    SPELL_DEVOURING_FLAME_GROUND = 64709,
+    SPELL_DEVOURING_FLAME_GROUND_25 = 64734,
+    SPELL_FUSE_ARMOR = 64821,
+    SPELL_FUSED_ARMOR = 64774,
+    SPELL_BERSERK = 47008,
+    SPELL_STUN_SELF = 62794,
 
-    // Haproons
-    SPELL_CHAIN_1                           = 49679,
-    SPELL_CHAIN_2                           = 49682,
-    SPELL_CHAIN_3                           = 49683,
-    SPELL_CHAIN_4                           = 49684,
-    SPELL_LAUNCH_CHAIN                      = 62505,
+    // Harpoon Fire State
+    SPELL_HARPOON_FIRE_STATE = 62696,
+
+    // Harpoon Shots
+    SPELL_HARPOON_SHOT_1 = 63658,
+    SPELL_HARPOON_SHOT_2 = 63657,
+    SPELL_HARPOON_SHOT_3 = 63659,
+    SPELL_HARPOON_SHOT_4 = 63524,
+    SPELL_HARPOON_TRIGGER = 62505,
+
+    // Spawner
+    SPELL_SUMMON_MOLE_MACHINE = 62899,
+    SPELL_SUMMON_IRON_DWARF_GUARDIAN = 62926,
+    SPELL_SUMMON_IRON_DWARF_WATCHER = 63135,
+    SPELL_TRIGGER_SUMMON_IRON_DWARVES = 63968,
+    SPELL_TRIGGER_SUMMON_IRON_DWARVES_2 = 63970,
+    SPELL_TRIGGER_SUMMON_IRON_DWARVES_3 = 63969,
+    SPELL_TRIGGER_SUMMON_IRON_VRYKUL = 63798,
 
     // Dark Rune Sentinel
-    SPELL_WHIRLWIND                         = 63808,
-    SPELL_BATTLE_SHOUT_10                   = 46763,
-    SPELL_BATTLE_SHOUT_25                   = 64062,
+    SPELL_BATTLE_SHOUT = 46763,
+    SPELL_WHIRLWIND = 63808,
+    SPELL_HEROIC_STRIKE = 45026,
 
     // Dark Rune Guardian
-    SPELL_STORMSTRIKE_DMG                   = 65971,
-    SPELL_STORMSTRIKE_DEBUFF                = 64757,
+    SPELL_STORMSTRIKE = 64757,
 
     // Dark Rune Watcher
-    SPELL_LIGHTINGBOLT_10                   = 63809,
-    SPELL_LIGHTINGBOLT_25                   = 64696,
-    SPELL_CHAINLIGHTNING_10                 = 64758,
-    SPELL_CHAINLIGHTNING_25                 = 64759,
+    SPELL_LIGHTNING_BOLT = 63809,
+    SPELL_LIGHTNING_BOLT_25 = 64696,
+    SPELL_CHAIN_LIGHTNING = 64758,
+    SPELL_CHAIN_LIGHTNING_25 = 64759,
+
+    // Trapper
+    SPELL_SHACKLE = 62646,
+
+    // Defender
+    SPELL_THREAT = 65146,
 };
 
-#define SPELL_FLAMEBUFFET                   RAID_MODE(SPELL_FLAMEBUFFET_10, SPELL_FLAMEBUFFET_25)
-#define SPELL_FLAMEBREATH                   RAID_MODE(SPELL_FLAMEBREATH_10, SPELL_FLAMEBREATH_25)
-#define SPELL_BATTLE_SHOUT                  RAID_MODE(SPELL_BATTLE_SHOUT_10, SPELL_BATTLE_SHOUT_25)
-#define SPELL_LIGHTINGBOLT                  RAID_MODE(SPELL_LIGHTINGBOLT_10, SPELL_LIGHTINGBOLT_25)
-#define SPELL_CHAINLIGHTNING                RAID_MODE(SPELL_CHAINLIGHTNING_10, SPELL_CHAINLIGHTNING_25)
-#define REQ_CHAIN_COUNT                     RAID_MODE(2, 4)
-
-enum NPCs
+enum RazorscaleEvents
 {
-    NPC_DARK_RUNE_SENTINEL                  = 33846,
-    NPC_DARK_RUNE_GUARDIAN                  = 33388,
-    NPC_DARK_RUNE_WATCHER                   = 33453,
-    NPC_EXPEDITION_ENGINEER                 = 33287,
-    NPC_EXPEDITION_COMMANDER                = 33210,
-    NPC_RAZORSCALE_CONTROLLER               = 33233, // Trigger Creature
+    EVENT_BERSERK = 1,
+    EVENT_FIREBALL_AIR,
+    EVENT_DEVOURING_FLAME,
+    EVENT_SUMMON_MINIONS,
+    EVENT_SUMMON_MINIONS_DELAYED,
+    EVENT_FLAME_BREATH_GROUNDED,
+    EVENT_WING_BUFFET,
+    EVENT_RESUME_AIR,
+    EVENT_FLAME_BREATH,
+    EVENT_FIREBOLT,
+    EVENT_FUSE_ARMOR,
+    EVENT_FLAME_BUFFET,
+    EVENT_RESUME_CHASE,
+
+    EVENT_START_COMBAT,
+    EVENT_HEROIC_STRIKE,
+    EVENT_BATTLE_SHOUT,
+    EVENT_WHIRLWIND,
+    EVENT_LIGHTNING_BOLT,
+    EVENT_CHAIN_LIGHTNING,
+    EVENT_STORMSTRIKE,
 };
 
-enum GOs
+enum RazorscaleActions
 {
-    GO_DRILL                                = 195305,
-    GO_HARPOON_GUN_1                        = 194519,
-    GO_HARPOON_GUN_2                        = 194541,
-    GO_HARPOON_GUN_3                        = 194542,
-    GO_HARPOON_GUN_4                        = 194543,
-    GO_BROKEN_HARPOON                       = 194565,
+    ACTION_START_FIGHT = 1,
+    ACTION_GROUND_PHASE,
+    ACTION_START_PERMA_GROUND,
+    ACTION_STOP_CONTROLLERS,
+    ACTION_ENGINEER_DEAD,
+    ACTION_PREPARE_TURRETS,
+    ACTION_REBUILD_TURRETS,
+
+    // Harpoon fire state actions
+    ACTION_FIRE_STATE_BREAK,
+    ACTION_FIRE_STATE_REPAIR,
+    ACTION_FIRE_STATE_CLEANUP,
 };
 
-enum eEvents
+enum RazorscalePhases
 {
-    EVENT_NONE = 0,
-    EVENT_COMMANDER_SAY_AGGRO,
-    EVENT_EE_SAY_MOVE_OUT,
-    EVENT_ENRAGE,
-    EVENT_SPELL_FIREBALL,
-    EVENT_SPELL_DEVOURING_FLAME,
-    EVENT_SUMMON_MOLE_MACHINES,
-    EVENT_SUMMON_ADDS,
-    EVENT_WARN_DEEP_BREATH,
-    EVENT_PHASE2_FLAME_BREATH,
-    EVENT_FLY_UP,
-    EVENT_RESUME_FIXING,
-    EVENT_SPELL_FLAME_BREATH,
-    EVENT_SPELL_DEVOURING_FLAME_GROUND,
-    EVENT_SPELL_FUSE_ARMOR,
-    EVENT_SPELL_FLAME_BUFFET,
+    PHASE_NONE = 0,
+    PHASE_AIR,
+    PHASE_GROUND,
+    PHASE_PERMA_GROUND,
 };
 
-enum Texts
+enum RazorscaleMisc
 {
-    // Razorscale
-    EMOTE_PERMA_GROUND                      = 0,
-    EMOTE_BREATH                            = 1,
-    EMOTE_BERSERK                           = 2,
+    DATA_QUICK_SHAVE_ID = 29192921,
+    DATA_IRON_DWARF_ID = 29232924,
+    GOSSIP_START_ENCOUNTER = 0,
+    GROUP_EXPEDITION = 1,
+    GROUP_FIRE_STATE_10 = 2,
+    GROUP_FIRE_STATE_25 = 3,
+    POINT_RAZORSCALE_FLIGHT = 1,
+    POINT_RAZORSCALE_LAND = 2,
+    POINT_RAZORSCALE_GROUND = 3,
+    POINT_RAZORSCALE_TAKEOFF = 4,
+    POINT_RAZORSCALE_FLIGHT_2 = 5,
+    POINT_DEFENDER_ATTACK = 10,
+    POINT_TRAPPER_HOLD = 11,
 
+    WORLD_STATE_RAZORSCALE_MUSIC = 4162,
+
+    DATA_PERMA_GROUND       = 4,
+
+    // Harpoon fire state data
+    FIRE_STATE_REPAIR       = 2,
+    FIRE_STATE_BURNING      = 3,
+    FIRE_STATE_MAX_PROGRESS = 25,
+
+    // Harpoon turret positions, one per NPC_HARPOON_FIRE_STATE
+    MAX_TURRETS             = 4
+};
+
+enum RazorscaleSays
+{
+    EMOTE_PERMA_GROUND  = 0,
+    EMOTE_BREATH        = 1,
+    EMOTE_BERSERK       = 2,
+};
+
+enum ExpeditionSays
+{
     // Expedition Commander
-    SAY_COMMANDER_AGGRO                     = 0,
-    SAY_COMMANDER_GROUND_PHASE              = 1,
-    SAY_COMMANDER_ENGINEERS_DEAD            = 2, // Should be called when all engineers are dead, currently unused
+    SAY_COMMANDER_AGGRO          = 0,
+    SAY_COMMANDER_GROUND_PHASE   = 1,
+    SAY_COMMANDER_ENGINEERS_DEAD = 2,
 
     // Expedition Engineer
-    SAY_EE_AGGRO                            = 0,
-    SAY_EE_START_REPAIR                     = 1,
-    SAY_EE_REBUILD_TURRETS                  = 2,
-
-    // Harpoon
-    EMOTE_HARPOON                           = 0,
+    SAY_ENGINEER_PREPARE         = 0,
+    SAY_ENGINEER_START_REPAIR    = 1,
+    SAY_ENGINEER_FIRES_OUT       = 2,
 };
 
-enum Misc
-{
-    POINT_RAZORSCALE_INIT                   = 1,
-    REPAIR_POINTS                           = 25,
+static Position const RazorFlightPos = {585.3610f, -173.5592f, 456.8430f, 1.526665f};
+static Position const RazorFlightPos2 = {619.1450f, -238.0780f, 475.1800f, 1.423917f};
+static Position const RazorLandPos = {585.4010f, -173.5430f, 408.5080f, 1.570796f};
+static Position const RazorGroundPos = {585.4010f, -173.5430f, 391.6421f, 1.570796f};
 
-    // Expedition Commander Gossip
-    GOSSIP_MENU_START_ENCOUNTER             = 10314,
-    NPC_TEXT_COMMANDER                      = 40100,
+static Position const BrokenHarpoonPos[4] = {
+    {571.9465f, -136.0118f, 391.5171f, 2.286379f},
+    {589.9233f, -133.6223f, 391.8968f, 3.298687f},
+    {559.1199f, -140.5058f, 391.1803f, 4.049168f},
+    {606.2297f, -136.7212f, 391.1803f, 5.131269f}
 };
 
-const Position CORDS_GROUND                 = {588.0f, -166.0f, 391.1f};
-const Position CORDS_AIR                    = {588.0f, -178.0f, 490.0f};
+static Position const HarpoonPositions[4] = {
+    {571.9012f, -136.5541f, 391.5171f, 4.921829f},
+    {589.9233f, -133.6223f, 391.8968f, 4.81711f },
+    {559.1199f, -140.5058f, 391.1803f, 5.061456f},
+    {606.2297f, -136.7212f, 391.1803f, 4.537859f}
+};
 
-class boss_razorscale : public CreatureScript
+// the turret position a fire state stands at; the positions are 18+ yd apart
+static uint8 TurretIndexAt(Position const& pos)
 {
-public:
-    boss_razorscale() : CreatureScript("boss_razorscale") { }
+    uint8 index = 0;
+    float nearest = std::numeric_limits<float>::max();
 
-    CreatureAI* GetAI(Creature* pCreature) const override
+    for (uint8 i = 0; i < MAX_TURRETS; ++i)
     {
-        return GetUlduarAI<boss_razorscaleAI>(pCreature);
+        float dist = pos.GetExactDist2dSq(BrokenHarpoonPos[i]);
+        if (dist < nearest)
+        {
+            nearest = dist;
+            index = i;
+        }
     }
 
-    struct boss_razorscaleAI : public ScriptedAI
+    return index;
+}
+
+// gun entry per position, by raid size
+static uint32 HarpoonEntry(uint8 index, bool is25ManRaid)
+{
+    if (is25ManRaid)
     {
-        boss_razorscaleAI(Creature* pCreature) : ScriptedAI(pCreature), summons(me)
+        switch (index)
         {
-            pInstance = me->GetInstanceScript();
-            startPath = true;
+            case 0:
+                return GO_RAZOR_HARPOON_3;
+            case 1:
+                return GO_RAZOR_HARPOON_1;
+            case 2:
+                return GO_RAZOR_HARPOON_2;
+            case 3:
+                return GO_RAZOR_HARPOON_4;
+            default:
+                break;
         }
+    }
 
-        InstanceScript* pInstance;
-        EventMap events;
-        SummonList summons;
-        ObjectGuid ExpeditionEngineerGUIDs[3];
-        ObjectGuid CommanderGUID;
-        float cords[4][2];
-        bool bGroundPhase;
-        bool startPath;
-        uint8 flyTimes;
+    switch (index)
+    {
+        case 0:
+            return GO_RAZOR_HARPOON_1;
+        case 1:
+            return GO_RAZOR_HARPOON_2;
+        default:
+            break;
+    }
 
-        void InitializeAI() override
+    return 0;
+}
+
+static Position const DefenderPositions[6] = {
+    {550.3715f, -193.1024f, 391.5171f, 0.0f},
+    {559.5174f, -191.7292f, 391.5171f, 0.0f},
+    {578.2309f, -205.2830f, 391.5171f, 0.0f},
+    {606.4080f, -185.4931f, 391.5171f, 0.0f},
+    {621.3750f, -186.6111f, 391.5171f, 0.0f},
+    {637.3646f, -171.4844f, 391.1803f, 0.0f}
+};
+
+static Position const TrapperPositions[3] = {
+    {602.3543f, -175.3371f, 391.5171f, 0.0f}, // to her right
+    {563.4360f, -175.9461f, 391.5553f, 0.0f}, // to her left
+    {584.9335f, -192.9295f, 391.6421f, 0.0f}  // behind her
+};
+
+static uint32 const DwarfSummonSpells[3] = {SPELL_TRIGGER_SUMMON_IRON_DWARVES, SPELL_TRIGGER_SUMMON_IRON_DWARVES_2, SPELL_TRIGGER_SUMMON_IRON_DWARVES_3};
+
+struct boss_razorscale : public BossAI
+{
+    explicit boss_razorscale(Creature* creature) : BossAI(creature, BOSS_RAZORSCALE)
+    {
+        Initialize();
+    }
+
+    void Initialize()
+    {
+        _engineersAlive = 3;
+        _defenderCnt = 0;
+        _trapperCnt = 0;
+        _harpoonHits = 0;
+        _flyCount = 0;
+        _permaGround = false;
+        me->SetDisableGravity(true);
+    }
+
+    void Reset() override
+    {
+        _Reset();
+        Initialize();
+        events.SetPhase(PHASE_NONE);
+        me->SummonCreatureGroup(GROUP_EXPEDITION);
+        me->SummonCreatureGroup(GROUP_FIRE_STATE_10);
+        if (Is25ManRaid())
+            me->SummonCreatureGroup(GROUP_FIRE_STATE_25);
+        me->SetImmuneToPC(true);
+        me->SetImmuneToNPC(true);
+        me->SetCombatMovement(false);
+        me->SetAnimTier(AnimTier::Fly);
+    }
+
+    void JustEngagedWith(Unit* who) override
+    {
+        BossAI::JustEngagedWith(who);
+        me->SetImmuneToPC(false);
+        me->SetImmuneToNPC(false);
+        instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, me);
+        ScheduleAirEvents();
+        summons.DoAction(ACTION_START_FIGHT);
+        events.ScheduleEvent(EVENT_BERSERK, 10min);
+        HandleMusic(true);
+    }
+
+    // She fights the raid. An Expedition NPC on her threat list would otherwise still be her victim once the
+    // players are gone, and she would go on fighting it instead of resetting.
+    bool CanAIAttack(Unit const* target) const override
+    {
+        return target && (target->IsPlayer() || target->GetCharmerOrOwnerPlayerOrPlayerItself());
+    }
+
+    void ScheduleAirEvents()
+    {
+        events.SetPhase(PHASE_AIR);
+        events.ScheduleEvent(EVENT_FIREBALL_AIR, 3s, 0, PHASE_AIR);
+        events.ScheduleEvent(EVENT_DEVOURING_FLAME, 9s, 0, PHASE_AIR);
+        events.ScheduleEvent(EVENT_SUMMON_MINIONS, 1s, 0, PHASE_AIR);
+    }
+
+    void ScheduleGroundEvents()
+    {
+        events.SetPhase(PHASE_PERMA_GROUND);
+        events.CancelEvent(EVENT_FLAME_BREATH);
+        events.CancelEvent(EVENT_WING_BUFFET);
+        events.CancelEvent(EVENT_RESUME_AIR);
+        events.CancelEvent(EVENT_FIREBOLT);
+        events.CancelEvent(EVENT_FIREBALL_AIR);
+        events.ScheduleEvent(EVENT_FIREBOLT, 3s, 0, PHASE_PERMA_GROUND);
+        events.ScheduleEvent(EVENT_FUSE_ARMOR, 15s, 0, PHASE_PERMA_GROUND);
+        // First cast ~10s into the permanent ground phase, then every 8s (sniffed)
+        events.ScheduleEvent(EVENT_FLAME_BUFFET, 10s, 0, PHASE_PERMA_GROUND);
+        events.ScheduleEvent(EVENT_FLAME_BREATH_GROUNDED, 21s, 0, PHASE_PERMA_GROUND);
+        events.ScheduleEvent(EVENT_DEVOURING_FLAME, 22s, 0, PHASE_PERMA_GROUND);
+    }
+
+    void DoAction(int32 action) override
+    {
+        switch (action)
         {
-            me->SetDisableGravity(true);
-            me->setActive(true);
-            Reset();
-        }
-
-        void Reset() override
-        {
-            events.Reset();
-            summons.DespawnAll();
-
-            for (uint8 i = 0; i < 3; ++i)
-                ExpeditionEngineerGUIDs[i].Clear();
-
-            // Show gossip icon if previously hidden
-            if (Creature* commander = ObjectAccessor::GetCreature(*me, CommanderGUID))
-                if (!commander->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP))
-                    commander->SetNpcFlag(UNIT_NPC_FLAG_GOSSIP);
-
-            CommanderGUID.Clear();
-            bGroundPhase = false;
-            flyTimes = 0;
-
-            if (pInstance)
-                pInstance->SetData(TYPE_RAZORSCALE, NOT_STARTED);
-        }
-
-        void AttackStart(Unit* who) override
-        {
-            if (who && me->Attack(who, true) && bGroundPhase)
-                me->GetMotionMaster()->MoveChase(who);
-        }
-
-        void JustEngagedWith(Unit*  /*who*/) override
-        {
-            me->SetInCombatWithZone();
-            events.Reset();
-            events.ScheduleEvent(EVENT_COMMANDER_SAY_AGGRO, 5s);
-            events.ScheduleEvent(EVENT_EE_SAY_MOVE_OUT, 10s);
-            events.ScheduleEvent(EVENT_ENRAGE, 10min);
-            events.ScheduleEvent(EVENT_SPELL_FIREBALL, 6s);
-            events.ScheduleEvent(EVENT_SPELL_DEVOURING_FLAME, 13s);
-            events.ScheduleEvent(EVENT_SUMMON_MOLE_MACHINES, 11s);
-
-            std::list<Creature*> eeList;
-            me->GetCreaturesWithEntryInRange(eeList, 300.0f, NPC_EXPEDITION_ENGINEER);
-            uint8 i = 0;
-            for( std::list<Creature*>::iterator itr = eeList.begin(); itr != eeList.end(); ++itr )
+            case ACTION_START_FIGHT:
             {
-                if (i > 2)
-                    break;
-                ExpeditionEngineerGUIDs[i] = (*itr)->GetGUID();
-                if (!i)
-                    (*itr)->AI()->Talk(SAY_EE_AGGRO);
-                ++i;
-            }
-            if (Creature* c = me->FindNearestCreature(NPC_EXPEDITION_COMMANDER, 300.0f, true))
-                CommanderGUID = c->GetGUID();
-
-            if (pInstance)
-                pInstance->SetData(TYPE_RAZORSCALE, IN_PROGRESS);
-        }
-
-        void JustDied(Unit*  /*Killer*/) override
-        {
-            summons.DespawnAll();
-
-            if (pInstance)
-                pInstance->SetData(TYPE_RAZORSCALE, DONE);
-        }
-
-        void SpellHit(Unit* caster, SpellInfo const* spell) override
-        {
-            if (!caster || !pInstance)
-                return;
-
-            switch (spell->Id)
-            {
-                case SPELL_LAUNCH_CHAIN:
-                    {
-                        uint32 spellId = SPELL_CHAIN_4;
-
-                        if (caster->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_1))
-                        {
-                            spellId = SPELL_CHAIN_1;
-                        }
-                        else if (caster->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_2))
-                        {
-                            spellId = SPELL_CHAIN_2;
-                        }
-                        else if (caster->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_3))
-                        {
-                            spellId = SPELL_CHAIN_3;
-                        }
-
-                        caster->CastSpell(me, spellId, true);
-                    }
-                    break;
-                case SPELL_CHAIN_1:
-                case SPELL_CHAIN_2:
-                case SPELL_CHAIN_3:
-                case SPELL_CHAIN_4:
-                    {
-                        uint8 count = 0;
-                        if (me->HasAura(SPELL_CHAIN_1))
-                            count++;
-                        if (me->HasAura(SPELL_CHAIN_3))
-                            count++;
-                        if (RAID_MODE(0, 1))
-                        {
-                            if (me->HasAura(SPELL_CHAIN_2))
-                                count++;
-                            if (me->HasAura(SPELL_CHAIN_4))
-                                count++;
-                        }
-                        if (count >= REQ_CHAIN_COUNT)
-                        {
-                            if (Creature* commander = ObjectAccessor::GetCreature(*me, CommanderGUID))
-                                commander->AI()->Talk(SAY_COMMANDER_GROUND_PHASE);
-
-                            me->InterruptNonMeleeSpells(true);
-                            events.CancelEvent(EVENT_SPELL_FIREBALL);
-                            events.CancelEvent(EVENT_SPELL_DEVOURING_FLAME);
-                            events.CancelEvent(EVENT_SUMMON_MOLE_MACHINES);
-                            me->SetTarget();
-                            me->SendMeleeAttackStop(me->GetVictim());
-                            me->GetMotionMaster()->MoveLand(0, CORDS_GROUND, 25.0f);
-                        }
-                    }
-                    break;
-            }
-        }
-
-        void DamageTaken(Unit*, uint32& damage, DamageEffectType /*damagetype*/, SpellSchoolMask /*damageSchoolMask*/) override
-        {
-            if (me->GetPositionZ() > 440.0f) // protection, razorscale is attackable (so harpoons can hit him, etc.), but should not receive dmg while in air
-                damage = 0;
-            else if (!bGroundPhase && ((me->GetHealth() * 100) / me->GetMaxHealth() < 50) && me->HasAura(62794)) // already below 50%, but still in chains and stunned
-                events.RescheduleEvent(EVENT_WARN_DEEP_BREATH, 0ms);
-        }
-
-        void MovementInform(uint32 type, uint32 id) override
-        {
-            if (type == POINT_MOTION_TYPE && id == POINT_RAZORSCALE_INIT)
-            {
-                me->SetFacingTo(1.6f);
-                return;
-            }
-            else if (type == ESCORT_MOTION_TYPE && me->movespline->Finalized() && !me->IsInCombat())
-            {
-                startPath = true;
-                return;
-            }
-
-            if (type != EFFECT_MOTION_TYPE)
-                return;
-            if (id == 0) // landed
-            {
-                me->SetControlled(true, UNIT_STATE_ROOT);
-                me->DisableRotate(true);
-                me->SetOrientation((float)(M_PI + 0.01) / 2);
-                me->SetFacingTo(M_PI / 2);
-                me->SetDisableGravity(false);
-                me->CastSpell(me, 62794, true);
-                events.ScheduleEvent(EVENT_WARN_DEEP_BREATH, 30s);
-            }
-            else if (id == 1) // flied up
-            {
-                events.ScheduleEvent(EVENT_SPELL_FIREBALL, 2s);
-                events.ScheduleEvent(EVENT_SPELL_DEVOURING_FLAME, 4s);
-                events.ScheduleEvent(EVENT_SUMMON_MOLE_MACHINES, 5s);
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (startPath)
-            {
+                me->SetImmuneToPC(false);
+                me->SetSpeedRate(MOVE_RUN, 3.0f);
                 me->StopMoving();
-                startPath = false;
-                if (WaypointPath const* i_path = sWaypointMgr->GetPath(me->GetWaypointPath()))
-                {
-                    Movement::PointsArray pathPoints;
-                    pathPoints.push_back(G3D::Vector3(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ()));
-                    for (uint8 i = 0; i < i_path->size(); ++i)
-                    {
-                        WaypointData const* node = i_path->at(i);
-                        pathPoints.push_back(G3D::Vector3(node->x, node->y, node->z));
-                    }
-                    me->GetMotionMaster()->MoveSplinePath(&pathPoints);
-                }
+                me->GetMotionMaster()->MovePoint(POINT_RAZORSCALE_FLIGHT, RazorFlightPos, FORCED_MOVEMENT_NONE, 0.0f, false, false, AnimTier::Fly);
+                EntryCheckPredicate engineerPred(NPC_EXPEDITION_ENGINEER);
+                summons.DoAction(ACTION_PREPARE_TURRETS, engineerPred);
+                break;
             }
+            case ACTION_GROUND_PHASE:
+            {
+                if (_permaGround)
+                    break;
+                me->InterruptNonMeleeSpells(false);
+                events.SetPhase(PHASE_GROUND);
+                events.CancelEvent(EVENT_SUMMON_MINIONS);
+                events.CancelEvent(EVENT_SUMMON_MINIONS_DELAYED);
+                _harpoonHits = 0;
+                me->SetSpeedRate(MOVE_RUN, 3.0f);
+                me->GetMotionMaster()->MovePoint(POINT_RAZORSCALE_LAND, RazorLandPos, FORCED_MOVEMENT_NONE, 40.0f, false, false, AnimTier::Fly);
+                EntryCheckPredicate commanderPred(NPC_EXPEDITION_COMMANDER);
+                summons.DoAction(ACTION_GROUND_PHASE, commanderPred);
+                EntryCheckPredicate trapperPred(NPC_EXPEDITION_TRAPPER);
+                summons.DoAction(ACTION_GROUND_PHASE, trapperPred);
+                break;
+            }
+            case ACTION_START_PERMA_GROUND:
+                me->SetDisableGravity(false);
+                me->RemoveAura(SPELL_STUN_SELF);
+                Talk(EMOTE_PERMA_GROUND);
+                // A queued take-off means the harpoon phase finale already knocked the raid back
+                if (!events.HasTimeUntilEvent(EVENT_RESUME_AIR))
+                    DoCastSelf(SPELL_WING_BUFFET);
+                {
+                    EntryCheckPredicate trapperPred(NPC_EXPEDITION_TRAPPER);
+                    summons.DoAction(ACTION_STOP_CONTROLLERS, trapperPred);
+                    EntryCheckPredicate commanderPred(NPC_EXPEDITION_COMMANDER);
+                    summons.DoAction(ACTION_START_PERMA_GROUND, commanderPred);
+                    EntryCheckPredicate engineerPred(NPC_EXPEDITION_ENGINEER);
+                    summons.DoAction(ACTION_START_PERMA_GROUND, engineerPred);
+                    EntryCheckPredicate fireStatePred(NPC_HARPOON_FIRE_STATE);
+                    summons.DoAction(ACTION_START_PERMA_GROUND, fireStatePred);
+                }
+                events.ScheduleEvent(EVENT_RESUME_CHASE, 1s);
+                ScheduleGroundEvents();
+                break;
+            default:
+                break;
+        }
+    }
 
-            if (!UpdateVictim())
+    void MovementInform(uint32 type, uint32 pointId) override
+    {
+        if (type != POINT_MOTION_TYPE && type != EFFECT_MOTION_TYPE)
+            return;
+
+        switch (pointId)
+        {
+            case POINT_RAZORSCALE_FLIGHT:
+                me->SetFacingTo(RazorFlightPos.GetOrientation());
+                DoZoneInCombat();
+                break;
+            case POINT_RAZORSCALE_LAND:
+                me->SetFacingTo(RazorLandPos.GetOrientation());
+                me->GetMotionMaster()->MoveLand(POINT_RAZORSCALE_GROUND, RazorGroundPos, 4.0f);
+                break;
+            case POINT_RAZORSCALE_GROUND:
+                me->SetDisableGravity(false);
+                me->SetFacingTo(RazorGroundPos.GetOrientation());
+                if (_permaGround)
+                {
+                    me->SetReactState(REACT_AGGRESSIVE);
+                    DoAction(ACTION_START_PERMA_GROUND);
+                    break;
+                }
+                me->SetReactState(REACT_PASSIVE);
+                DoCastSelf(SPELL_STUN_SELF, true);
+                events.ScheduleEvent(EVENT_FLAME_BREATH, 30800ms, 0, PHASE_GROUND);
+                break;
+            case POINT_RAZORSCALE_TAKEOFF:
+                me->SetSpeedRate(MOVE_RUN, 3.0f);
+                me->GetMotionMaster()->MovePoint(POINT_RAZORSCALE_FLIGHT_2, RazorFlightPos2);
+                break;
+            case POINT_RAZORSCALE_FLIGHT_2:
+                me->SetFacingTo(RazorFlightPos2.GetOrientation());
+                me->SetReactState(REACT_AGGRESSIVE);
+                ScheduleAirEvents();
+                ++_flyCount;
+                break;
+            default:
+                break;
+        }
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->Id == SPELL_HARPOON_TRIGGER)
+        {
+            if (_permaGround)
                 return;
+            _harpoonHits++;
+            if (_harpoonHits >= RAID_MODE<uint32>(2, 4))
+                DoAction(ACTION_GROUND_PHASE);
+        }
+    }
 
-            events.Update(diff);
+    void SummonMinions()
+    {
+        float x = frand(540.0f, 640.0f);
+        float y = frand(-230.0f, -195.0f);
+        float z = 391.517f;
+        me->SummonCreature(NPC_RAZORSCALE_SPAWNER, x, y, z, 0, TEMPSUMMON_TIMED_DESPAWN, 15000);
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellSchoolMask /*school*/) override
+    {
+        if (!_permaGround && me->HealthBelowPctDamaged(50, damage) && events.IsInPhase(PHASE_GROUND))
+        {
+            _permaGround = true;
+            me->SetReactState(REACT_AGGRESSIVE);
+            // Wing Buffet is a 35 yard sphere measured in 3D, so it misses the floor while she is
+            // still descending; the landing point runs the transition in that case
+            if (!me->IsFlying())
+                DoAction(ACTION_START_PERMA_GROUND);
+        }
+    }
+
+    void JustSummoned(Creature* summon) override
+    {
+        BossAI::JustSummoned(summon);
+        if (summon->GetEntry() == NPC_EXPEDITION_DEFENDER)
+            summon->AI()->SetData(0, _defenderCnt++);
+        else if (summon->GetEntry() == NPC_EXPEDITION_TRAPPER)
+            summon->AI()->SetData(0, _trapperCnt++);
+    }
+
+    void SummonedCreatureDespawn(Creature* summon) override
+    {
+        // a turret keeps its own parts, so they go with it
+        if (summon->GetEntry() == NPC_HARPOON_FIRE_STATE)
+            summon->AI()->DoAction(ACTION_FIRE_STATE_CLEANUP);
+
+        BossAI::SummonedCreatureDespawn(summon);
+    }
+
+    void SummonedCreatureDies(Creature* summon, Unit* /*killer*/) override
+    {
+        if (summon->GetEntry() == NPC_EXPEDITION_ENGINEER)
+        {
+            _engineersAlive--;
+            if (_engineersAlive == 0)
+            {
+                EntryCheckPredicate pred(NPC_EXPEDITION_COMMANDER);
+                summons.DoAction(ACTION_ENGINEER_DEAD, pred);
+            }
+        }
+    }
+
+    uint32 GetData(uint32 id) const override
+    {
+        if (id == DATA_QUICK_SHAVE_ID)
+            return _flyCount <= 1 ? 1 : 0;
+        if (id == DATA_PERMA_GROUND)
+            return _permaGround ? 1 : 0;
+        return 0;
+    }
+
+    void HandleMusic(bool active)
+    {
+        instance->DoUpdateWorldState(WORLD_STATE_RAZORSCALE_MUSIC, active ? 1 : 0);
+    }
+
+    void EnterEvadeMode(EvadeReason why) override
+    {
+        if (why == EVADE_REASON_BOUNDARY && !events.IsInPhase(PHASE_PERMA_GROUND))
+            return;
+        instance->SendEncounterUnit(ENCOUNTER_FRAME_DISENGAGE, me);
+
+        // Despawn dark rune minions summoned by spawner spells (not tracked by BossAI summons)
+        for (uint32 entry : {NPC_DARK_RUNE_GUARDIAN, NPC_DARK_RUNE_WATCHER, NPC_DARK_RUNE_SENTINEL})
+        {
+            std::list<Creature*> minions;
+            me->GetCreatureListWithEntryInGrid(minions, entry, 200.0f);
+            for (Creature* creature : minions)
+                creature->DespawnOrUnsummon();
+        }
+
+        summons.DespawnAll();
+        // the home flight starts before Reset() restores this, and her home position is in the air,
+        // so without the flag the destination gets clamped down to the arena floor
+        me->SetDisableGravity(true);
+        _EnterEvadeMode();
+        HandleMusic(false);
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        _JustDied();
+        instance->SendEncounterUnit(ENCOUNTER_FRAME_DISENGAGE, me);
+        HandleMusic(false);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        // The Defenders and the adds she damages keep her on their threat lists, which stops her own evade check
+        // from firing (see Creature::SelectVictim), so the encounter ends here once no player is left to fight her.
+        if (me->IsInCombat() && !SelectTarget(SelectTargetMethod::MaxThreat, 0, 0.0f, true))
+        {
+            EnterEvadeMode(EVADE_REASON_NO_HOSTILES);
+            return;
+        }
+
+        if (!UpdateVictim())
+            return;
+
+        events.Update(diff);
+
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        while (uint32 eventId = events.ExecuteEvent())
+        {
+            switch (eventId)
+            {
+                case EVENT_BERSERK:
+                    Talk(EMOTE_BERSERK);
+                    DoCastSelf(SPELL_BERSERK, true);
+                    break;
+                case EVENT_FIREBALL_AIR:
+                    if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 200.0f, true))
+                        DoCast(target, SPELL_FIREBALL);
+                    events.Repeat(3s, 4s);
+                    break;
+                case EVENT_DEVOURING_FLAME:
+                    if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 200.0f, true))
+                        DoCast(target, SPELL_DEVOURING_FLAME);
+                    events.Repeat(_permaGround ? Seconds(10) : Seconds(6), _permaGround ? Seconds(12) : Seconds(12));
+                    break;
+                case EVENT_SUMMON_MINIONS:
+                {
+                    uint8 count = RAID_MODE<uint8>(2, urand(2, 4));
+                    uint32 delay = 5;
+                    for (uint8 i = 0; i < count; ++i)
+                    {
+                        events.ScheduleEvent(EVENT_SUMMON_MINIONS_DELAYED, Milliseconds(delay * 1000), 0, PHASE_AIR);
+                        delay += urand(2, 5);
+                    }
+                    events.Repeat(48s);
+                    break;
+                }
+                case EVENT_SUMMON_MINIONS_DELAYED:
+                    SummonMinions();
+                    break;
+                case EVENT_FLAME_BREATH:
+                    me->SetFacingTo(RazorLandPos.GetOrientation());
+                    me->RemoveAura(SPELL_STUN_SELF);
+                    Talk(EMOTE_BREATH);
+                    DoCastAOE(SPELL_FLAME_BREATH);
+                    events.ScheduleEvent(EVENT_WING_BUFFET, 3230ms, 0, PHASE_GROUND);
+                    break;
+                case EVENT_FLAME_BREATH_GROUNDED:
+                    Talk(EMOTE_BREATH);
+                    if (Unit* victim = me->GetVictim())
+                        DoCast(victim, SPELL_FLAME_BREATH);
+                    events.Repeat(21s);
+                    break;
+                case EVENT_WING_BUFFET:
+                    DoCastSelf(SPELL_WING_BUFFET);
+                    {
+                        EntryCheckPredicate trapperPred(NPC_EXPEDITION_TRAPPER);
+                        summons.DoAction(ACTION_STOP_CONTROLLERS, trapperPred);
+                        EntryCheckPredicate commanderPred(NPC_EXPEDITION_COMMANDER);
+                        summons.DoAction(ACTION_STOP_CONTROLLERS, commanderPred);
+                    }
+                    events.ScheduleEvent(EVENT_FIREBOLT, 2s, 0, PHASE_GROUND);
+                    events.ScheduleEvent(EVENT_RESUME_AIR, 4s, 0, PHASE_GROUND);
+                    break;
+                case EVENT_RESUME_AIR:
+                {
+                    // the fire is up, so the turrets break before the engineers go out again
+                    EntryCheckPredicate fireStatePred(NPC_HARPOON_FIRE_STATE);
+                    summons.DoAction(ACTION_FIRE_STATE_BREAK, fireStatePred);
+
+                    me->SetDisableGravity(true);
+                    events.SetPhase(PHASE_AIR);
+                    me->SetReactState(REACT_PASSIVE);
+                    me->GetMotionMaster()->MovePoint(POINT_RAZORSCALE_FLIGHT_2, RazorFlightPos2, FORCED_MOVEMENT_NONE, 0.0f, false, false, AnimTier::Fly);
+                    EntryCheckPredicate pred(NPC_EXPEDITION_ENGINEER);
+                    summons.DoAction(ACTION_REBUILD_TURRETS, pred);
+                    break;
+                }
+                case EVENT_FIREBOLT:
+                    DoCastSelf(SPELL_FIREBOLT);
+                    break;
+                case EVENT_FUSE_ARMOR:
+                    if (Unit* victim = me->GetVictim())
+                        if (!victim->HasAura(SPELL_FUSED_ARMOR))
+                            DoCast(victim, SPELL_FUSE_ARMOR);
+                    events.Repeat(12s);
+                    break;
+                case EVENT_FLAME_BUFFET:
+                    DoCastSelf(SPELL_FLAME_BUFFET);
+                    events.Repeat(8s);
+                    break;
+                case EVENT_RESUME_CHASE:
+                    me->SetCombatMovement(true);
+                    if (Unit* victim = me->GetVictim())
+                        me->GetMotionMaster()->MoveChase(victim);
+                    break;
+                default:
+                    break;
+            }
 
             if (me->HasUnitState(UNIT_STATE_CASTING))
                 return;
-
-            switch (events.ExecuteEvent())
-            {
-                case 0:
-                    break;
-                case EVENT_ENRAGE:
-                    Talk(EMOTE_BERSERK);
-                    me->CastSpell(me, SPELL_BERSERK, true);
-                    break;
-                case EVENT_COMMANDER_SAY_AGGRO:
-                    if (Creature* commander = ObjectAccessor::GetCreature(*me, CommanderGUID))
-                        commander->AI()->Talk(SAY_COMMANDER_AGGRO);
-                    break;
-                case EVENT_EE_SAY_MOVE_OUT:
-                    for (uint8 i = 0; i < 3; ++i)
-                        if (Creature* c = ObjectAccessor::GetCreature(*me, ExpeditionEngineerGUIDs[i]))
-                        {
-                            if (!i)
-                                c->AI()->Talk(SAY_EE_START_REPAIR);
-                            c->AI()->SetData(1, 0); // start repairing
-                        }
-                    break;
-                case EVENT_SPELL_FIREBALL:
-                    if (Unit* pTarget = SelectTarget(SelectTargetMethod::Random, 0, 200.0f, true))
-                        me->CastSpell(pTarget, SPELL_FIREBALL, false);
-                    events.Repeat(4s);
-                    break;
-                case EVENT_SPELL_DEVOURING_FLAME:
-                    if (Unit* pTarget = SelectTarget(SelectTargetMethod::Random, 0, 200.0f, true))
-                        me->CastSpell(pTarget, SPELL_DEVOURINGFLAME, false);
-                    events.Repeat(13s);
-                    break;
-                case EVENT_SUMMON_MOLE_MACHINES:
-                    {
-                        memset(cords, '\0', sizeof(cords));
-                        uint8 num = RAID_MODE( urand(2, 3), urand(2, 4));
-                        for( int i = 0; i < num; ++i )
-                        {
-                            // X: (550, 625) Y: (-185, -230)
-                            cords[i][0] = urand(550, 625);
-                            cords[i][1] = -230 + rand() % 45;
-                            if (GameObject* drill = me->SummonGameObject(GO_DRILL, cords[i][0], cords[i][1], 391.1f, M_PI / 4, 0.0f, 0.0f, 0.0f, 0.0f, 8))
-                            {
-                                //drill->SetGoAnimProgress(0);
-                                //drill->SetLootState(GO_READY);
-                                //drill->UseDoorOrButton(8);
-                                //drill->SetGoState(GO_STATE_READY);
-                                drill->SetGoState(GO_STATE_ACTIVE);
-                                drill->SetGoAnimProgress(0);
-                            }
-                        }
-                        events.Repeat(45s);
-                        events.RescheduleEvent(EVENT_SUMMON_ADDS, 4s);
-                    }
-                    break;
-                case EVENT_SUMMON_ADDS:
-                    for( int i = 0; i < 4; ++i )
-                    {
-                        if (!cords[i][0])
-                            break;
-
-                        uint8 opt;
-                        uint8 r = urand(1, 100);
-                        if (r <= 30) opt = 1;
-                        else if (r <= 65) opt = 2;
-                        else opt = 3;
-
-                        for( int j = 0; j < 4; ++j )
-                        {
-                            float x = cords[i][0] + 4.0f * cos(j * M_PI / 2);
-                            float y = cords[i][1] + 4.0f * std::sin(j * M_PI / 2);
-
-                            uint32 npc_entry = 0;
-                            switch (opt)
-                            {
-                                case 1:
-                                    if (j == 1) npc_entry = NPC_DARK_RUNE_SENTINEL;
-                                    break;
-                                case 2:
-                                    switch (j)
-                                    {
-                                        case 1:
-                                            npc_entry = NPC_DARK_RUNE_WATCHER;
-                                            break;
-                                        case 2:
-                                            npc_entry = NPC_DARK_RUNE_GUARDIAN;
-                                            break;
-                                    }
-                                    break;
-                                default: // case 3:
-                                    switch (j)
-                                    {
-                                        case 1:
-                                            npc_entry = NPC_DARK_RUNE_WATCHER;
-                                            break;
-                                        case 2:
-                                            npc_entry = NPC_DARK_RUNE_GUARDIAN;
-                                            break;
-                                        case 3:
-                                            npc_entry = NPC_DARK_RUNE_GUARDIAN;
-                                            break;
-                                    }
-                                    break;
-                            }
-
-                            if (npc_entry)
-                                if (Creature* c = me->SummonCreature(npc_entry, x, y, 391.1f, j * M_PI / 2, TEMPSUMMON_CORPSE_TIMED_DESPAWN, 5000))
-                                    DoZoneInCombat(c);
-                        }
-                    }
-                    break;
-                case EVENT_WARN_DEEP_BREATH:
-                    Talk(EMOTE_BREATH);
-                    me->RemoveAura(62794);
-                    events.ScheduleEvent(EVENT_PHASE2_FLAME_BREATH, 2500ms);
-                    break;
-                case EVENT_PHASE2_FLAME_BREATH:
-                    me->CastSpell(me, SPELL_FLAMEBREATH, true);
-                    events.ScheduleEvent(EVENT_FLY_UP, 2s);
-                    break;
-                case EVENT_FLY_UP:
-                    me->SetInCombatWithZone(); // just in case
-                    if (pInstance)
-                        for( int i = 0; i < 4; ++i )
-                            if (ObjectGuid guid = pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_1 + i))
-                                if (Creature* hfs = ObjectAccessor::GetCreature(*me, guid))
-                                {
-                                    me->SummonCreature(34188, hfs->GetPositionX(), hfs->GetPositionY(), hfs->GetPositionZ(), 0, TEMPSUMMON_TIMED_DESPAWN, 22000);
-                                    hfs->AI()->SetData(1, 0);
-                                }
-
-                    me->RemoveAura(SPELL_LAUNCH_CHAIN);
-                    me->RemoveAura(SPELL_CHAIN_1);
-                    me->RemoveAura(SPELL_CHAIN_3);
-                    if (RAID_MODE(0, 1))
-                    {
-                        me->RemoveAura(SPELL_CHAIN_2);
-                        me->RemoveAura(SPELL_CHAIN_4);
-                    }
-                    me->CastSpell(me, SPELL_WINGBUFFET, true);
-
-                    if ((me->GetHealth() * 100) / me->GetMaxHealth() < 50 ) // start phase 3
-                    {
-                        Talk(EMOTE_PERMA_GROUND);
-                        me->SetControlled(false, UNIT_STATE_ROOT);
-                        me->DisableRotate(false);
-                        DoResetThreatList();
-                        Unit* target = SelectTarget(SelectTargetMethod::MaxDistance, 0, 0.0, true);
-                        if (!target)
-                            target = me->SelectNearestPlayer(200.0f);
-                        if (target)
-                        {
-                            AttackStart(target);
-                            me->GetMotionMaster()->MoveChase(target);
-                        }
-                        bGroundPhase = true;
-                        events.CancelEvent(EVENT_SPELL_FIREBALL);
-                        events.CancelEvent(EVENT_SPELL_DEVOURING_FLAME);
-                        events.CancelEvent(EVENT_SUMMON_MOLE_MACHINES);
-
-                        events.ScheduleEvent(EVENT_SPELL_FLAME_BREATH, 20s);
-                        events.ScheduleEvent(EVENT_SPELL_DEVOURING_FLAME_GROUND, 5s);
-                        events.ScheduleEvent(EVENT_SPELL_FUSE_ARMOR, 10s);
-                        events.ScheduleEvent(EVENT_SPELL_FLAME_BUFFET, 3s);
-
-                        break;
-                    }
-                    else
-                    {
-                        ++flyTimes;
-                        me->SetControlled(false, UNIT_STATE_ROOT);
-                        me->DisableRotate(false);
-                        me->SendMeleeAttackStop(me->GetVictim());
-                        me->GetMotionMaster()->MoveIdle();
-                        me->StopMoving();
-                        me->SetDisableGravity(true);
-                        me->GetMotionMaster()->MoveTakeoff(1, CORDS_AIR, 25.0f);
-                        events.ScheduleEvent(EVENT_RESUME_FIXING, 22s);
-                    }
-
-                    break;
-                case EVENT_RESUME_FIXING:
-                    for (uint8 i = 0; i < 3; ++i)
-                        if (Creature* c = ObjectAccessor::GetCreature(*me, ExpeditionEngineerGUIDs[i]))
-                        {
-                            if (!i)
-                                c->AI()->Talk(SAY_EE_REBUILD_TURRETS);
-                            c->AI()->SetData(1, 0); // start repairing
-                        }
-                    break;
-                case EVENT_SPELL_FLAME_BREATH:
-                    me->CastSpell(me->GetVictim(), SPELL_FLAMEBREATH, false);
-                    events.Repeat(20s);
-                    break;
-                case EVENT_SPELL_DEVOURING_FLAME_GROUND:
-                    me->CastSpell(me->GetVictim(), SPELL_DEVOURINGFLAME, false);
-                    events.Repeat(13s);
-                    break;
-                case EVENT_SPELL_FUSE_ARMOR:
-                    if (Unit* victim = me->GetVictim())
-                        if (me->IsWithinMeleeRange(victim))
-                        {
-                            me->CastSpell(victim, SPELL_FUSEARMOR, false);
-                            if (Aura* aur = victim->GetAura(SPELL_FUSEARMOR))
-                                if (aur->GetStackAmount() == 5)
-                                    victim->CastSpell(victim, SPELL_FUSED_ARMOR, true);
-                            events.Repeat(10s);
-                            break;
-                        }
-                    events.Repeat(2s);
-                    break;
-                case EVENT_SPELL_FLAME_BUFFET:
-                    me->CastSpell(me->GetVictim(), SPELL_FLAMEBUFFET, false);
-                    events.Repeat(7s);
-                    break;
-            }
-
-            if (bGroundPhase)
-                DoMeleeAttackIfReady();
         }
 
-        void MoveInLineOfSight(Unit* /*who*/) override {}
+        if (events.IsInPhase(PHASE_PERMA_GROUND))
+            DoMeleeAttackIfReady();
+    }
 
-        void JustReachedHome() override
-        {
-            startPath = true;
-        }
-
-        void JustSummoned(Creature* s) override
-        {
-            summons.Summon(s);
-        }
-
-        uint32 GetData(uint32 id) const override
-        {
-            if (id == 1)
-                return (flyTimes <= 1 ? 1 : 0);
-            return 0;
-        }
-
-        void KilledUnit(Unit* victim) override
-        {
-            if (victim && victim->GetEntry() == NPC_DARK_RUNE_GUARDIAN)
-                if (pInstance)
-                    pInstance->DoUpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_KILL_CREATURE, NPC_DARK_RUNE_GUARDIAN, 1, me);
-        }
-
-        void EnterEvadeMode(EvadeReason why) override
-        {
-            me->SetDisableGravity(true);
-            me->SetControlled(false, UNIT_STATE_ROOT);
-            me->DisableRotate(false);
-            ScriptedAI::EnterEvadeMode(why);
-        }
-    };
+private:
+    uint8 _engineersAlive{};
+    uint8 _defenderCnt{};
+    uint8 _trapperCnt{};
+    uint8 _harpoonHits{};
+    uint32 _flyCount{};
+    bool _permaGround{};
 };
 
-class npc_ulduar_expedition_commander : public CreatureScript
+struct npc_expedition_commander : public ScriptedAI
 {
-public:
-    npc_ulduar_expedition_commander() : CreatureScript("npc_ulduar_expedition_commander") { }
+    explicit npc_expedition_commander(Creature* creature) :
+        ScriptedAI(creature),
+        _stopCtrl(false)
+    { }
 
-    bool OnGossipHello(Player* player, Creature* creature) override
+    void Reset() override
     {
-        if (!player || !creature)
-            return true;
+        me->SetNpcFlag(UNIT_NPC_FLAG_GOSSIP);
+    }
 
-        InstanceScript* instance = creature->GetInstanceScript();
+    void DoAction(int32 action) override
+    {
+        switch (action)
+        {
+            case ACTION_GROUND_PHASE:
+                Talk(SAY_COMMANDER_GROUND_PHASE);
+                break;
+            case ACTION_ENGINEER_DEAD:
+                Talk(SAY_COMMANDER_ENGINEERS_DEAD);
+                break;
+            case ACTION_START_PERMA_GROUND:
+                StopControllers();
+                break;
+            case ACTION_STOP_CONTROLLERS:
+                if (_stopCtrl)
+                    return;
+                _stopCtrl = true;
+                StopControllers();
+                break;
+            default:
+                break;
+        }
+    }
+
+    void StopControllers()
+    {
+        std::list<Creature*> creatureList;
+        me->GetCreatureListWithEntryInGrid(creatureList, NPC_RAZORSCALE_CONTROLLER, 100.0f);
+        for (Creature* controller : creatureList)
+            controller->InterruptNonMeleeSpells(false);
+        _stopCtrl = false;
+    }
+
+    void sGossipSelect(Player* player, uint32 /*sender*/, uint32 /*action*/) override
+    {
+        CloseGossipMenuFor(player);
+
+        InstanceScript* instance = me->GetInstanceScript();
         if (!instance)
-            return true;
+            return;
 
-        if (instance->GetData(TYPE_RAZORSCALE) == DONE)
-            return true;
-
-        Creature* razorscale = ObjectAccessor::GetCreature(*creature, instance->GetGuidData(TYPE_RAZORSCALE));
+        Creature* razorscale = instance->GetCreature(BOSS_RAZORSCALE);
         if (!razorscale || razorscale->IsInCombat())
-            return true;
+            return;
 
-        AddGossipItemFor(player, GOSSIP_MENU_START_ENCOUNTER, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1);
-        SendGossipMenuFor(player, NPC_TEXT_COMMANDER, creature);
-        return true;
+        scheduler.Schedule(2s, [this](TaskContext)
+        {
+            Talk(SAY_COMMANDER_AGGRO);
+        });
+
+        razorscale->SetImmuneToPC(false);
+        razorscale->AI()->DoAction(ACTION_START_FIGHT);
+        me->RemoveNpcFlag(UNIT_NPC_FLAG_GOSSIP);
     }
 
-    bool OnGossipSelect(Player* player, Creature* creature, uint32  /*uiSender*/, uint32 uiAction) override
+    void UpdateAI(uint32 diff) override
     {
-        if (!player || !creature)
-            return true;
-
-        if (uiAction == GOSSIP_ACTION_INFO_DEF + 1)
-        {
-            InstanceScript* instance = creature->GetInstanceScript();
-            if (!instance || instance->GetData(TYPE_RAZORSCALE) == DONE)
-                return true;
-
-            Creature* razorscale = ObjectAccessor::GetCreature(*creature, instance->GetGuidData(TYPE_RAZORSCALE));
-            if (razorscale && !razorscale->IsInCombat())
-            {
-                // Do not show gossip icon if encounter is in progress
-                creature->RemoveNpcFlag(UNIT_NPC_FLAG_GOSSIP);
-
-                // reset npcs NPC_HARPOON_FIRE_STATE
-                for (uint8 i = 0; i < 4; ++i)
-                    if (Creature* hfs = ObjectAccessor::GetCreature(*creature, instance->GetGuidData(DATA_HARPOON_FIRE_STATE_1 + i)))
-                        hfs->AI()->SetData(1, 0);
-
-                if (razorscale->AI())
-                {
-                    razorscale->AI()->AttackStart(player);
-                    razorscale->GetMotionMaster()->MoveIdle();
-                    razorscale->GetMotionMaster()->MovePoint(POINT_RAZORSCALE_INIT, 588.0f, -178.0f, 490.0f, false, false);
-                }
-            }
-        }
-
-        player->PlayerTalkClass->SendCloseGossip();
-        return true;
+        scheduler.Update(diff);
+        ScriptedAI::UpdateAI(diff);
     }
 
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return GetUlduarAI<npc_ulduar_expedition_commanderAI>(creature);
-    }
-
-    struct npc_ulduar_expedition_commanderAI : public NullCreatureAI
-    {
-        npc_ulduar_expedition_commanderAI(Creature* creature) : NullCreatureAI(creature)
-        {
-            _instance = creature->GetInstanceScript();
-            _introSpoken = _instance->GetData(TYPE_RAZORSCALE) == DONE;
-            me->SetReactState(REACT_AGGRESSIVE);
-        }
-
-        void MoveInLineOfSight(Unit* who) override
-        {
-            if (_introSpoken)
-                return;
-
-            if (!who->IsPlayer() || me->GetExactDist2d(who) > 15.0f)
-                return;
-
-            _introSpoken = true;
-           //Talk(SAY_COMMANDER_INTRO); // No source leads to showing any text messages, perhaps only SOUND ID 15647 is played?
-        }
-
-    private:
-        InstanceScript* _instance;
-        bool _introSpoken;
-    };
+private:
+    bool _stopCtrl;
 };
 
-class npc_ulduar_harpoonfirestate : public CreatureScript
+struct npc_expedition_defender : public ScriptedAI
 {
-public:
-    npc_ulduar_harpoonfirestate() : CreatureScript("npc_ulduar_harpoonfirestate") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    explicit npc_expedition_defender(Creature* creature) : ScriptedAI(creature), _idx(0)
     {
-        return GetUlduarAI<npc_ulduar_harpoonfirestateAI>(pCreature);
+        me->SetRegeneratingHealth(false);
     }
 
-    struct npc_ulduar_harpoonfirestateAI : public NullCreatureAI
+    // EnterEvadeMode strips auras before it calls this, so a Defender evading between add waves would lose
+    // Threat for the rest of the fight. Fresh ones are summoned out of combat and still wait for the pull.
+    void Reset() override
     {
-        npc_ulduar_harpoonfirestateAI(Creature* pCreature) : NullCreatureAI(pCreature)
-        {
-            pInstance = me->GetInstanceScript();
-        }
+        if (InstanceScript* instance = me->GetInstanceScript())
+            if (Creature* razorscale = instance->GetCreature(BOSS_RAZORSCALE))
+                if (razorscale->IsInCombat())
+                    DoCastSelf(SPELL_THREAT);
+    }
 
-        InstanceScript* pInstance;
-        uint8 repairPoints;
+    bool CanAIAttack(Unit const* target) const override
+    {
+        return target && target->GetEntry() != NPC_RAZORSCALE_SPAWNER;
+    }
 
-        void Reset() override
-        {
-            repairPoints = 0;
-        }
+    void SetData(uint32 /*type*/, uint32 value) override
+    {
+        _idx = value;
+    }
 
-        uint32 GetHarpoonGunIdForThisHFS()
-        {
-            if (pInstance)
-            {
-                if (me->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_1))
-                    return GO_HARPOON_GUN_1;
-                else if (me->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_2))
-                    return GO_HARPOON_GUN_2;
-                else if (me->GetGUID() == pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_3))
-                    return GO_HARPOON_GUN_3;
-                else
-                    return GO_HARPOON_GUN_4;
-            }
-            return 0;
-        }
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_START_FIGHT)
+            return;
 
-        void SetData(uint32 id, uint32 value) override
-        {
-            switch (id)
-            {
-                case 1: // cleanup at the start of the fight
-                    if (pInstance)
-                    {
-                        uint32 h_entry = GetHarpoonGunIdForThisHFS();
-                        if (GameObject* wh = me->FindNearestGameObject(h_entry, 5.0f))
-                        {
-                            wh->SetRespawnTime(0);
-                            wh->Delete();
-                        }
-                        if (GameObject* bh = me->FindNearestGameObject(GO_BROKEN_HARPOON, 5.0f))
-                            if (bh->GetPhaseMask() != 1)
-                                bh->SetPhaseMask(1, true);
-                    }
-                    Reset();
-                    break;
-                case 2: // repairing
-                    if (repairPoints < REPAIR_POINTS)
-                    {
-                        if (++repairPoints >= REPAIR_POINTS)
-                        {
-                            if (GameObject* bh = me->FindNearestGameObject(GO_BROKEN_HARPOON, 4.0f))
-                                bh->SetPhaseMask(2, true);
-                            if (GameObject* wh = me->SummonGameObject(GetHarpoonGunIdForThisHFS(), me->GetPositionX(), me->GetPositionY(), me->GetPositionZ(), 3 * M_PI / 2, 0.0f, 0.0f, 0.0f, 0.0f, 0))
-                            {
-                                me->RemoveGameObject(wh, false);
-                                if (Creature* cr = me->SummonCreature(NPC_RAZORSCALE_CONTROLLER, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ(), 0, TEMPSUMMON_TIMED_DESPAWN, 5000))
-                                    cr->AI()->Talk(EMOTE_HARPOON);
-                            }
-                        }
-                    }
-                    break;
-                case 3: // shoot
-                    if (pInstance)
-                    {
-                        Creature* razorscale = ObjectAccessor::GetCreature(*me, pInstance->GetGuidData(TYPE_RAZORSCALE));
-                        if (!razorscale)
-                            return;
-                        if (!razorscale->HasAura(value))
-                            me->CastSpell(razorscale, SPELL_LAUNCH_CHAIN, true);
-                    }
-                    break;
-            }
-        }
+        DoCastSelf(SPELL_THREAT);
+        me->GetMotionMaster()->MovePoint(POINT_DEFENDER_ATTACK, DefenderPositions[_idx], FORCED_MOVEMENT_NONE, 8.0f);
+    }
 
-        uint32 GetData(uint32 id) const override
+    void MovementInform(uint32 type, uint32 pointId) override
+    {
+        if (type == POINT_MOTION_TYPE && pointId == POINT_DEFENDER_ATTACK)
         {
-            switch (id)
-            {
-                case 2:
-                    return (repairPoints >= REPAIR_POINTS ? 1 : 0);
-            }
-            return 0;
+            me->SetHomePosition(DefenderPositions[_idx]);
+            me->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
         }
-    };
+    }
+
+private:
+    uint8 _idx;
 };
 
-class npc_ulduar_expedition_engineer : public CreatureScript
+struct npc_expedition_trapper : public ScriptedAI
 {
-public:
-    npc_ulduar_expedition_engineer() : CreatureScript("npc_ulduar_expedition_engineer") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    explicit npc_expedition_trapper(Creature* creature) : ScriptedAI(creature), _idx(0)
     {
-        return GetUlduarAI<npc_ulduar_expedition_engineerAI>(pCreature);
+        me->SetCombatMovement(false);
+        me->SetReactState(REACT_PASSIVE);
     }
 
-    struct npc_ulduar_expedition_engineerAI : public NullCreatureAI
+    void SetData(uint32 /*type*/, uint32 value) override
     {
-        npc_ulduar_expedition_engineerAI(Creature* pCreature) : NullCreatureAI(pCreature)
+        _idx = value;
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (!me->IsAlive())
+            return;
+
+        switch (action)
         {
-            pInstance = me->GetInstanceScript();
+            case ACTION_GROUND_PHASE:
+                me->GetMotionMaster()->MovePoint(POINT_TRAPPER_HOLD, TrapperPositions[_idx], FORCED_MOVEMENT_NONE, 16.0f);
+                break;
+            case ACTION_START_FIGHT:
+                me->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
+                break;
+            case ACTION_STOP_CONTROLLERS:
+                me->InterruptNonMeleeSpells(false);
+                // the boss sends this as it starts the 1.5 s Wing Buffet cast and the push then takes ~3 s
+                scheduler.Schedule(4500ms, [this](TaskContext const&) { me->GetMotionMaster()->MoveTargetedHome(); });
+                break;
+            default:
+                break;
         }
+    }
 
-        InstanceScript* pInstance;
-        bool working;
-        uint16 timer;
-        ObjectGuid fixingGUID;
+    void MovementInform(uint32 type, uint32 pointId) override
+    {
+        if (type != POINT_MOTION_TYPE || pointId != POINT_TRAPPER_HOLD)
+            return;
 
-        void Reset() override
+        DoCastSelf(SPELL_SHACKLE);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        scheduler.Update(diff);
+    }
+
+private:
+    uint8 _idx;
+};
+
+struct npc_expedition_engineer : public NullCreatureAI
+{
+    explicit npc_expedition_engineer(Creature* creature) : NullCreatureAI(creature), _instance(creature->GetInstanceScript()), _state(0), _timer(0), _harpoonGUID()
+    { }
+
+    void Reset() override
+    {
+        _state = 0;
+        _timer = 0;
+        _harpoonGUID.Clear();
+        scheduler.CancelAll();
+        me->SetReactState(REACT_PASSIVE);
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (!me->IsAlive())
+            return;
+
+        switch (action)
         {
-            working = false;
-            timer = 0;
-            fixingGUID.Clear();
+            case ACTION_PREPARE_TURRETS:
+                AnnounceRepairs();
+                break;
+            case ACTION_START_FIGHT:
+                StartRepairing();
+                break;
+            case ACTION_REBUILD_TURRETS:
+                AnnounceRebuild();
+                StartRepairing();
+                break;
+            case ACTION_START_PERMA_GROUND:
+                scheduler.CancelAll();
+                StopRepairing();
+                break;
+            default:
+                break;
         }
+    }
 
-        void SetData(uint32 id, uint32  /*value*/) override
+    void AnnounceRepairs()
+    {
+        if (!IsEast())
+            return;
+
+        Talk(SAY_ENGINEER_PREPARE);
+        scheduler.Schedule(30s, [this](TaskContext) { Talk(SAY_ENGINEER_START_REPAIR); });
+    }
+
+    void AnnounceRebuild()
+    {
+        if (!IsEast())
+            return;
+
+        // the first cycle's two lines are not repeated: later cycles only say this, 30 s after take-off
+        scheduler.Schedule(30s, [this](TaskContext) { Talk(SAY_ENGINEER_FIRES_OUT); });
+    }
+
+    void StartRepairing()
+    {
+        _state = 1;
+        _timer = 0;
+        _harpoonGUID.Clear();
+        me->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
+    }
+
+    void StopRepairing()
+    {
+        _state = 0;
+        _harpoonGUID.Clear();
+        me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_STAND);
+        me->GetMotionMaster()->MoveTargetedHome();
+    }
+
+    [[nodiscard]] bool IsEast() const
+    {
+        return me->GetHomePosition().GetPositionX() > 594.0f;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        scheduler.Update(diff);
+
+        if (_state == 0)
+            return;
+
+        if (_timer <= diff)
         {
-            switch (id)
+            _timer = 3000;
+            if (_harpoonGUID)
             {
-                case 1: // start/resume repairing
-                    working = true;
-                    timer = 0;
-                    fixingGUID.Clear();
-                    break;
-                case 2: // stop repairing
-                    Reset();
-                    me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_STAND);
-                    me->GetMotionMaster()->MoveTargetedHome();
-                    break;
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (working)
-            {
-                if (timer <= diff)
+                if (Creature* fireState = ObjectAccessor::GetCreature(*me, _harpoonGUID))
                 {
-                    timer = 3000;
-
-                    if (fixingGUID)
+                    // caught fire: let it burn out
+                    if (fireState->AI()->GetData(FIRE_STATE_BURNING))
                     {
-                        if (Creature* c = ObjectAccessor::GetCreature(*me, fixingGUID))
-                            if (me->GetExactDist2dSq(c) <= 25.0f)
-                            {
-                                if (me->GetUInt32Value(UNIT_NPC_EMOTESTATE) != EMOTE_STATE_WORK )
-                                    me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_WORK);
-
-                                if (std::fabs(me->GetOrientation() - me->GetAngle(c)) > M_PI / 4)
-                                    me->SetFacingToObject(c);
-
-                                c->AI()->SetData(2, 0);
-                                if (c->AI()->GetData(2))
-                                    fixingGUID.Clear();
-                            }
+                        me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_STAND);
+                        _harpoonGUID.Clear();
                     }
-
-                    if (!fixingGUID)
+                    else if (me->GetExactDist2dSq(fireState) <= 25.0f)
                     {
-                        Creature* razorscale = nullptr;
-                        if (ObjectGuid rsGUID = pInstance->GetGuidData(TYPE_RAZORSCALE))
-                            razorscale = ObjectAccessor::GetCreature(*me, rsGUID);
+                        if (me->GetUInt32Value(UNIT_NPC_EMOTESTATE) != EMOTE_STATE_WORK)
+                            me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_WORK);
 
-                        if (!razorscale || !razorscale->IsInCombat())
-                        {
-                            Reset();
-                            me->GetMotionMaster()->MoveTargetedHome();
-                            return;
-                        }
+                        if (std::fabs(me->GetOrientation() - me->GetAngle(fireState)) > M_PI / 4)
+                            me->SetFacingToObject(fireState);
 
-                        for( int i = 0; i < 4; ++i )
-                            if (ObjectGuid fs_GUID = pInstance->GetGuidData(DATA_HARPOON_FIRE_STATE_1 + i))
-                                if (Creature* fs = ObjectAccessor::GetCreature(*me, fs_GUID))
-                                    if (!fs->AI()->GetData(2))
-                                    {
-                                        float a = rand_norm() * M_PI;
-                                        me->GetMotionMaster()->MovePoint(0, fs->GetPositionX() + 3.0f * cos(a), fs->GetPositionY() + 3.0f * std::sin(a), fs->GetPositionZ());
-                                        fixingGUID = fs->GetGUID();
-                                        return;
-                                    }
-
-                        Reset(); // all harpoons repaired
-                        me->GetMotionMaster()->MoveTargetedHome();
+                        fireState->AI()->DoAction(ACTION_FIRE_STATE_REPAIR);
+                        if (fireState->AI()->GetData(FIRE_STATE_REPAIR))
+                            _harpoonGUID.Clear();
                     }
                 }
                 else
-                    timer -= diff;
+                    _harpoonGUID.Clear(); // gone, pick another
             }
-            else if (me->GetUInt32Value(UNIT_NPC_EMOTESTATE) == EMOTE_STATE_WORK)
-                me->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_STAND);
+            if (!_harpoonGUID)
+            {
+                Creature* razorscale = _instance->GetCreature(BOSS_RAZORSCALE);
+                if (!razorscale || !razorscale->IsInCombat() || razorscale->AI()->GetData(DATA_PERMA_GROUND))
+                {
+                    StopRepairing();
+                    return;
+                }
+                std::list<Creature*> fireStates;
+                me->GetCreaturesWithEntryInRange(fireStates, 300.0f, NPC_HARPOON_FIRE_STATE);
+                fireStates.sort([](Creature const* first, Creature const* second) { return first->GetPositionX() < second->GetPositionX(); });
+                bool burning = false;
+                for (Creature* fireState : fireStates)
+                {
+                    if (fireState->AI()->GetData(FIRE_STATE_REPAIR))
+                        continue;
+
+                    // burning yet: keep waiting
+                    if (fireState->AI()->GetData(FIRE_STATE_BURNING))
+                    {
+                        burning = true;
+                        continue;
+                    }
+
+                    float ang = rand_norm() * M_PI;
+                    me->GetMotionMaster()->MovePoint(0, fireState->GetPositionX() + 3.0f * cos(ang), fireState->GetPositionY() + 3.0f * std::sin(ang), fireState->GetPositionZ());
+                    _harpoonGUID = fireState->GetGUID();
+                    return;
+                }
+                // all repaired, or all remaining ones burning: retry next tick
+                if (!burning)
+                    StopRepairing();
+            }
         }
-    };
+        else
+            _timer -= diff;
+    }
+
+private:
+    InstanceScript* _instance;
+    uint8 _state;
+    uint16 _timer;
+    ObjectGuid _harpoonGUID;
 };
 
-class go_ulduar_working_harpoon : public GameObjectScript
+struct npc_razorscale_spawner : public ScriptedAI
+{
+    explicit npc_razorscale_spawner(Creature* creature) : ScriptedAI(creature)
+    { }
+
+    void Reset() override
+    {
+        me->setActive(true);
+        me->SetReactState(REACT_PASSIVE);
+        scheduler.Schedule(1s, [this](TaskContext) { DoCastSelf(SPELL_SUMMON_MOLE_MACHINE); })
+            .Schedule(6s, [this](TaskContext)
+        {
+            // A mole machine either spawns a Sentinel alone (25% chance) or a pack of Dark Rune Dwarves
+            if (roll_chance_i(25))
+                DoCastSelf(SPELL_TRIGGER_SUMMON_IRON_VRYKUL);
+            else
+                DoCastSelf(DwarfSummonSpells[urand(0, 2)]);
+        });
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        scheduler.Update(diff);
+    }
+};
+
+struct npc_razorscale_harpoon_fire_state : public NullCreatureAI
+{
+    explicit npc_razorscale_harpoon_fire_state(Creature* creature) : NullCreatureAI(creature), _index(0), _repairProgress(0)
+    { }
+
+    void Reset() override
+    {
+        _index = TurretIndexAt(*me);
+        _repairProgress = 0;
+        _gunGUID.Clear();
+        _propGUID.Clear();
+
+        // a part is an independent GO, not a summon of this NPC
+        Position const& pos = BrokenHarpoonPos[_index];
+        if (GameObject* prop = me->SummonGameObject(GO_RAZOR_BROKEN_HARPOON, pos.GetPositionX(), pos.GetPositionY(),
+                pos.GetPositionZ(), pos.GetOrientation(), 0.0f, 0.0f, -0.8987932f, 0.4383728f, 0, true, GO_SUMMON_TIMED_DESPAWN))
+            _propGUID = prop->GetGUID();
+    }
+
+    void DoAction(int32 action) override
+    {
+        switch (action)
+        {
+            case ACTION_FIRE_STATE_BREAK:
+            {
+                RemovePart(_gunGUID);
+                _repairProgress = 0;
+
+                // the Firebolt usually puts this fire up
+                if (!me->HasAura(SPELL_HARPOON_FIRE_STATE))
+                    DoCastSelf(SPELL_HARPOON_FIRE_STATE);
+
+                Position const& pos = BrokenHarpoonPos[_index];
+                if (GameObject* prop = me->SummonGameObject(GO_RAZOR_BROKEN_HARPOON, pos.GetPositionX(), pos.GetPositionY(),
+                        pos.GetPositionZ(), pos.GetOrientation(), 0.0f, 0.0f, -0.8987932f, 0.4383728f, 0, true, GO_SUMMON_TIMED_DESPAWN))
+                    _propGUID = prop->GetGUID();
+                break;
+            }
+            case ACTION_FIRE_STATE_REPAIR:
+            {
+                if (!_gunGUID.IsEmpty() || me->HasAura(SPELL_HARPOON_FIRE_STATE))
+                    break;
+
+                if (++_repairProgress < FIRE_STATE_MAX_PROGRESS)
+                    break;
+
+                Position const& pos = HarpoonPositions[_index];
+                GameObject* gun = me->SummonGameObject(HarpoonEntry(_index, me->GetMap()->Is25ManRaid()), pos.GetPositionX(),
+                    pos.GetPositionY(), pos.GetPositionZ(), pos.GetOrientation(), 0.0f, 0.0f, -0.573576f, 0.8191524f, 0, true,
+                    GO_SUMMON_TIMED_DESPAWN);
+                if (!gun)
+                {
+                    --_repairProgress;
+                    break;
+                }
+
+                _gunGUID = gun->GetGUID();
+                RemovePart(_propGUID);
+                break;
+            }
+            case ACTION_START_PERMA_GROUND:
+                RemovePart(_gunGUID);
+                _repairProgress = 0;
+                break;
+            case ACTION_FIRE_STATE_CLEANUP:
+                RemovePart(_gunGUID);
+                RemovePart(_propGUID);
+                break;
+            default:
+                break;
+        }
+    }
+
+    [[nodiscard]] uint32 GetData(uint32 id) const override
+    {
+        if (id == FIRE_STATE_REPAIR)
+            return _gunGUID.IsEmpty() ? 0 : 1;
+        if (id == FIRE_STATE_BURNING)
+            return me->HasAura(SPELL_HARPOON_FIRE_STATE) ? 1 : 0;
+        return 0;
+    }
+
+private:
+    void RemovePart(ObjectGuid& guid)
+    {
+        if (GameObject* part = ObjectAccessor::GetGameObject(*me, guid))
+            part->RemoveFromWorld();
+
+        guid.Clear();
+    }
+
+    uint8 _index;
+    uint8 _repairProgress;
+    ObjectGuid _gunGUID;
+    ObjectGuid _propGUID;
+};
+
+struct npc_razorscale_devouring_flame : public NullCreatureAI
+{
+    explicit npc_razorscale_devouring_flame(Creature* creature) : NullCreatureAI(creature)
+    { }
+
+    void Reset() override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        DoCastSelf(SPELL_DEVOURING_FLAME_GROUND, true);
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    { }
+};
+
+struct npc_razorscale_dark_rune_watcher : public ScriptedAI
+{
+    explicit npc_razorscale_dark_rune_watcher(Creature* creature) : ScriptedAI(creature), _instance(creature->GetInstanceScript())
+    { }
+
+    void Reset() override
+    {
+        _events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+        _events.ScheduleEvent(EVENT_START_COMBAT, 2s);
+        if (Creature* razorscale = _instance->GetCreature(BOSS_RAZORSCALE))
+            razorscale->AI()->JustSummoned(me);
+    }
+
+    bool CanAIAttack(Unit const* target) const override
+    {
+        return target && target->GetEntry() != NPC_RAZORSCALE && target->GetEntry() != NPC_RAZORSCALE_SPAWNER;
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _events.ScheduleEvent(EVENT_LIGHTNING_BOLT, 5s);
+        _events.ScheduleEvent(EVENT_CHAIN_LIGHTNING, 34s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+        {
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 80.0f, true))
+                AttackStart(target);
+
+            return;
+        }
+        _events.Update(diff);
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        while (uint32 eventId = _events.ExecuteEvent())
+        {
+            switch (eventId)
+            {
+                case EVENT_START_COMBAT:
+                    me->SetReactState(REACT_AGGRESSIVE);
+                    DoZoneInCombat();
+                    break;
+                case EVENT_LIGHTNING_BOLT:
+                    DoCastVictim(SPELL_LIGHTNING_BOLT);
+                    _events.Repeat(3s);
+                    break;
+                case EVENT_CHAIN_LIGHTNING:
+                    DoCastVictim(SPELL_CHAIN_LIGHTNING);
+                    _events.Repeat(9s, 15s);
+                    break;
+                default:
+                    break;
+            }
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                return;
+        }
+        DoMeleeAttackIfReady();
+    }
+
+private:
+    InstanceScript* _instance;
+    EventMap _events;
+};
+
+struct npc_razorscale_dark_rune_guardian : public ScriptedAI
+{
+    explicit npc_razorscale_dark_rune_guardian(Creature* creature) : ScriptedAI(creature), _instance(creature->GetInstanceScript()), _killed(false)
+    { }
+
+    void Reset() override
+    {
+        _events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+        _events.ScheduleEvent(EVENT_START_COMBAT, 2s);
+        if (Creature* razorscale = _instance->GetCreature(BOSS_RAZORSCALE))
+            razorscale->AI()->JustSummoned(me);
+    }
+
+    bool CanAIAttack(Unit const* target) const override
+    {
+        return target && target->GetEntry() != NPC_RAZORSCALE && target->GetEntry() != NPC_RAZORSCALE_SPAWNER;
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _events.ScheduleEvent(EVENT_STORMSTRIKE, 23s);
+    }
+
+    uint32 GetData(uint32 id) const override
+    {
+        return (id == DATA_IRON_DWARF_ID && _killed) ? 1 : 0;
+    }
+
+    void SetData(uint32 id, uint32 value) override
+    {
+        if (id == DATA_IRON_DWARF_ID)
+            _killed = (value != 0);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+        {
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 80.0f, true))
+                AttackStart(target);
+            return;
+        }
+        _events.Update(diff);
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        while (uint32 eventId = _events.ExecuteEvent())
+        {
+            if (eventId == EVENT_START_COMBAT)
+            {
+                me->SetReactState(REACT_AGGRESSIVE);
+                DoZoneInCombat();
+            }
+            else if (eventId == EVENT_STORMSTRIKE)
+            {
+                DoCastVictim(SPELL_STORMSTRIKE);
+                _events.Repeat(13s, 25s);
+            }
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                return;
+        }
+        DoMeleeAttackIfReady();
+    }
+
+private:
+    InstanceScript* _instance;
+    EventMap _events;
+    bool _killed;
+};
+
+struct npc_razorscale_dark_rune_sentinel : public ScriptedAI
+{
+    explicit npc_razorscale_dark_rune_sentinel(Creature* creature) : ScriptedAI(creature), _instance(creature->GetInstanceScript())
+    { }
+    void Reset() override
+    {
+        _events.Reset();
+        me->SetReactState(REACT_PASSIVE);
+        _events.ScheduleEvent(EVENT_START_COMBAT, 2s);
+        if (Creature* razorscale = _instance->GetCreature(BOSS_RAZORSCALE))
+            razorscale->AI()->JustSummoned(me);
+    }
+
+    bool CanAIAttack(Unit const* target) const override
+    {
+        return target && target->GetEntry() != NPC_RAZORSCALE && target->GetEntry() != NPC_RAZORSCALE_SPAWNER;
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        _events.ScheduleEvent(EVENT_HEROIC_STRIKE, 9s);
+        _events.ScheduleEvent(EVENT_BATTLE_SHOUT, 15s);
+        _events.ScheduleEvent(EVENT_WHIRLWIND, 17s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+        {
+            if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 80.0f, true))
+                AttackStart(target);
+            return;
+        }
+        _events.Update(diff);
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+        while (uint32 eventId = _events.ExecuteEvent())
+        {
+            switch (eventId)
+            {
+                case EVENT_START_COMBAT:
+                    me->SetReactState(REACT_AGGRESSIVE);
+                    DoZoneInCombat();
+                    break;
+                case EVENT_HEROIC_STRIKE:
+                    DoCastVictim(SPELL_HEROIC_STRIKE);
+                    _events.Repeat(5s, 9s);
+                    break;
+                case EVENT_BATTLE_SHOUT:
+                    DoCastSelf(SPELL_BATTLE_SHOUT);
+                    _events.Repeat(25s);
+                    break;
+                case EVENT_WHIRLWIND:
+                    DoCastSelf(SPELL_WHIRLWIND);
+                    _events.Repeat(10s, 13s);
+                    break;
+                default:
+                    break;
+            }
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                return;
+        }
+        DoMeleeAttackIfReady();
+    }
+
+private:
+    InstanceScript* _instance;
+    EventMap _events;
+};
+
+class go_razorscale_harpoon : public GameObjectScript
 {
 public:
-    go_ulduar_working_harpoon() : GameObjectScript("go_ulduar_working_harpoon") { }
+    explicit go_razorscale_harpoon() : GameObjectScript("go_razorscale_harpoon")
+    { }
 
-    bool OnGossipHello(Player* user, GameObject* go) override
+    bool OnGossipHello(Player* /*player*/, GameObject* go) override
     {
-        if (!user || !go)
-            return true;
+        Creature* controller = go->FindNearestCreature(NPC_RAZORSCALE_CONTROLLER, 10.0f);
 
-        InstanceScript* pInstance = go->GetInstanceScript();
-        if (!pInstance)
-            return true;
-
-        Creature* rs = nullptr;
-        if (ObjectGuid rsGUID = pInstance->GetGuidData(TYPE_RAZORSCALE))
-            rs = ObjectAccessor::GetCreature(*go, rsGUID);
-
-        if (!rs || !rs->IsInCombat())
-        {
-            go->SetRespawnTime(0);
-            go->Delete();
-            return true;
-        }
-
-        uint32 npc = 0;
         uint32 spell = 0;
         switch (go->GetEntry())
         {
-            case GO_HARPOON_GUN_1:
-                npc = DATA_HARPOON_FIRE_STATE_1;
-                spell = SPELL_CHAIN_1;
+            case GO_RAZOR_HARPOON_1:
+                spell = SPELL_HARPOON_SHOT_1;
                 break;
-            case GO_HARPOON_GUN_2:
-                npc = DATA_HARPOON_FIRE_STATE_2;
-                spell = SPELL_CHAIN_2;
+            case GO_RAZOR_HARPOON_2:
+                spell = SPELL_HARPOON_SHOT_2;
                 break;
-            case GO_HARPOON_GUN_3:
-                npc = DATA_HARPOON_FIRE_STATE_3;
-                spell = SPELL_CHAIN_3;
+            case GO_RAZOR_HARPOON_3:
+                spell = SPELL_HARPOON_SHOT_3;
                 break;
-            case GO_HARPOON_GUN_4:
-                npc = DATA_HARPOON_FIRE_STATE_4;
-                spell = SPELL_CHAIN_4;
+            case GO_RAZOR_HARPOON_4:
+                spell = SPELL_HARPOON_SHOT_4;
                 break;
         }
 
-        if (ObjectGuid g = pInstance->GetGuidData(npc))
-            if (Creature* hfs = ObjectAccessor::GetCreature(*go, g))
-                hfs->AI()->SetData(3, spell);
+        if (!spell || !controller)
+            return true;
 
-        go->SetLootState(GO_JUST_DEACTIVATED);
+        // spend it only once it fired
+        go->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
+        controller->CastSpell(controller, spell, true);
         return true;
     }
-};
 
-class npc_ulduar_dark_rune_guardian : public CreatureScript
-{
-public:
-    npc_ulduar_dark_rune_guardian() : CreatureScript("npc_ulduar_dark_rune_guardian") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    struct go_razorscale_harpoonAI : public GameObjectAI
     {
-        return GetUlduarAI<npc_ulduar_dark_rune_guardianAI>(pCreature);
-    }
-
-    struct npc_ulduar_dark_rune_guardianAI : public ScriptedAI
-    {
-        npc_ulduar_dark_rune_guardianAI(Creature* pCreature) : ScriptedAI(pCreature) { }
-
-        uint32 timer2;
+        explicit go_razorscale_harpoonAI(GameObject* go) : GameObjectAI(go)
+        { }
 
         void Reset() override
         {
-            timer2 = 6000;
-        }
-
-        bool CanAIAttack(Unit const* target) const override
-        {
-            return target && target->GetEntry() != NPC_RAZORSCALE;
+            _scheduler.Schedule(1s, [this](TaskContext)
+            {
+                if (Creature* controller = me->FindNearestCreature(NPC_RAZORSCALE_CONTROLLER, 10.0f))
+                    controller->AI()->Talk(0);
+            });
         }
 
         void UpdateAI(uint32 diff) override
         {
-            if (!UpdateVictim())
-                return;
-
-            if (timer2 <= diff) timer2 = 0;
-            else timer2 -= diff;
-            if (timer2 == 0 && me->GetVictim() && me->IsWithinMeleeRange(me->GetVictim()))
-            {
-                me->CastSpell(me->GetVictim(), SPELL_STORMSTRIKE_DMG, true);
-                me->CastSpell(me->GetVictim(), SPELL_STORMSTRIKE_DMG, true); // cast the same twice cus second one requires setting offhand damage
-                me->CastSpell(me->GetVictim(), SPELL_STORMSTRIKE_DEBUFF, true);
-                timer2 = urand(8000, 10000);
-                return;
-            }
-
-            DoMeleeAttackIfReady();
+            _scheduler.Update(diff);
         }
+
+    private:
+        TaskScheduler _scheduler;
     };
+
+    GameObjectAI* GetAI(GameObject* go) const override
+    {
+        return GetUlduarAI<go_razorscale_harpoonAI>(go);
+    }
 };
 
-class npc_ulduar_dark_rune_watcher : public CreatureScript
+class go_razorscale_mole_machine : public GameObjectScript
 {
 public:
-    npc_ulduar_dark_rune_watcher() : CreatureScript("npc_ulduar_dark_rune_watcher") { }
+    go_razorscale_mole_machine() : GameObjectScript("go_razorscale_mole_machine")
+    { }
 
-    CreatureAI* GetAI(Creature* pCreature) const override
+    struct go_razorscale_mole_machineAI : public GameObjectAI
     {
-        return GetUlduarAI<npc_ulduar_dark_rune_watcherAI>(pCreature);
-    }
-
-    struct npc_ulduar_dark_rune_watcherAI : public ScriptedAI
-    {
-        npc_ulduar_dark_rune_watcherAI(Creature* pCreature) : ScriptedAI(pCreature) { }
-
-        uint32 timer1;
-        uint32 timer2;
+        explicit go_razorscale_mole_machineAI(GameObject* go) : GameObjectAI(go)
+        { }
 
         void Reset() override
         {
-            timer1 = 6000;
-            timer2 = 2000;
-        }
-
-        bool CanAIAttack(Unit const* target) const override
-        {
-            return target && target->GetEntry() != NPC_RAZORSCALE;
+            me->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
+            _scheduler.Schedule(1s, [this](TaskContext) { me->UseDoorOrButton(); }).Schedule(10s, [this](TaskContext) { me->Delete(); });
         }
 
         void UpdateAI(uint32 diff) override
         {
-            if (!UpdateVictim())
-                return;
-
-            if (timer1 <= diff)
-            {
-                me->CastSpell(me->GetVictim(), SPELL_CHAINLIGHTNING, false);
-                timer1 = urand(10000, 12000);
-                return;
-            }
-            else
-                timer1 -= diff;
-
-            if (timer2 <= diff)
-            {
-                me->CastSpell(me->GetVictim(), SPELL_LIGHTINGBOLT, false);
-                timer2 = 4000;
-                return;
-            }
-            else
-                timer2 -= diff;
-
-            DoMeleeAttackIfReady();
+            _scheduler.Update(diff);
         }
+
+    private:
+        TaskScheduler _scheduler;
     };
+
+    GameObjectAI* GetAI(GameObject* go) const override
+    {
+        return GetUlduarAI<go_razorscale_mole_machineAI>(go);
+    }
 };
 
-class npc_ulduar_dark_rune_sentinel : public CreatureScript
+class spell_razorscale_flame_breath : public SpellScript
 {
-public:
-    npc_ulduar_dark_rune_sentinel() : CreatureScript("npc_ulduar_dark_rune_sentinel") { }
+    PrepareSpellScript(spell_razorscale_flame_breath);
 
-    CreatureAI* GetAI(Creature* pCreature) const override
+    void HandleHit()
     {
-        return GetUlduarAI<npc_ulduar_dark_rune_sentinelAI>(pCreature);
+        Creature* target = GetHitCreature();
+        if (!target || target->GetEntry() != NPC_DARK_RUNE_GUARDIAN || !target->IsAlive())
+            return;
+
+        if (GetHitDamage() >= int32(target->GetHealth()))
+            target->AI()->SetData(DATA_IRON_DWARF_ID, 1);
     }
 
-    struct npc_ulduar_dark_rune_sentinelAI : public ScriptedAI
+    void Register() override
     {
-        npc_ulduar_dark_rune_sentinelAI(Creature* pCreature) : ScriptedAI(pCreature) { }
+        OnHit += SpellHitFn(spell_razorscale_flame_breath::HandleHit);
+    }
+};
 
-        uint32 timer1;
-        uint32 timer2;
+class spell_razorscale_summon_iron_dwarves : public SpellScript
+{
+    PrepareSpellScript(spell_razorscale_summon_iron_dwarves);
 
-        void Reset() override
+    bool Validate(SpellInfo const*) override
+    {
+        return ValidateSpellInfo({SPELL_SUMMON_IRON_DWARF_GUARDIAN, SPELL_SUMMON_IRON_DWARF_WATCHER});
+    }
+
+    void HandleScript(SpellEffIndex)
+    {
+        Unit* caster = GetCaster();
+        switch (GetSpellInfo()->Id)
         {
-            timer1 = urand(1000, 2000);
-            timer2 = 6000;
+            case SPELL_TRIGGER_SUMMON_IRON_DWARVES:
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_GUARDIAN, true);
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_GUARDIAN, true);
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_WATCHER, true);
+                break;
+            case SPELL_TRIGGER_SUMMON_IRON_DWARVES_2:
+            case SPELL_TRIGGER_SUMMON_IRON_DWARVES_3:
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_GUARDIAN, true);
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_WATCHER, true);
+                caster->CastSpell(caster, SPELL_SUMMON_IRON_DWARF_WATCHER, true);
+                break;
         }
+    }
 
-        bool CanAIAttack(Unit const* target) const override
-        {
-            return target && target->GetEntry() != NPC_RAZORSCALE;
-        }
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_razorscale_summon_iron_dwarves::HandleScript, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
 
-        void UpdateAI(uint32 diff) override
-        {
-            if (!UpdateVictim())
-                return;
+class spell_razorscale_fuse_armor : public AuraScript
+{
+    PrepareAuraScript(spell_razorscale_fuse_armor);
 
-            if (timer1 <= diff)
-            {
-                me->CastSpell(me, SPELL_BATTLE_SHOUT, false);
-                timer1 = urand(15000, 20000);
-            }
-            else
-                timer1 -= diff;
+    bool Validate(SpellInfo const*) override
+    {
+        return ValidateSpellInfo({SPELL_FUSED_ARMOR});
+    }
 
-            if (timer2 <= diff) timer2 = 0;
-            else timer2 -= diff;
-            if (timer2 == 0 && me->GetVictim() && me->IsWithinMeleeRange(me->GetVictim()))
-            {
-                me->CastSpell(me, SPELL_WHIRLWIND, false);
-                timer2 = urand(10000, 12000);
-            }
+    void HandleFused(AuraEffect const* /*aurEff*/)
+    {
+        if (GetStackAmount() != GetSpellInfo()->StackAmount)
+            return;
+        GetTarget()->CastSpell(GetTarget(), SPELL_FUSED_ARMOR, true);
+        Remove();
+    }
 
-            DoMeleeAttackIfReady();
-        }
-    };
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_razorscale_fuse_armor::HandleFused, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+class spell_razorscale_firebolt : public SpellScript
+{
+    PrepareSpellScript(spell_razorscale_firebolt);
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.remove_if([](WorldObject* obj) { return obj->GetEntry() != NPC_HARPOON_FIRE_STATE; });
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_razorscale_firebolt::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENTRY);
+    }
 };
 
 class achievement_quick_shave : public AchievementCriteriaScript
 {
 public:
-    achievement_quick_shave() : AchievementCriteriaScript("achievement_quick_shave") {}
+    achievement_quick_shave() : AchievementCriteriaScript("achievement_quick_shave")
+    { }
 
-    bool OnCheck(Player*  /*player*/, Unit* target, uint32 /*criteria_id*/) override
+    bool OnCheck(Player* /*player*/, Unit* target, uint32) override
     {
-        return target && target->IsCreature() && target->GetEntry() == NPC_RAZORSCALE && target->ToCreature()->AI()->GetData(1);
+        return target && target->IsCreature() && target->ToCreature()->AI()->GetData(DATA_QUICK_SHAVE_ID);
     }
 };
 
 class achievement_iron_dwarf_medium_rare : public AchievementCriteriaScript
 {
 public:
-    achievement_iron_dwarf_medium_rare() : AchievementCriteriaScript("achievement_iron_dwarf_medium_rare") {}
+    achievement_iron_dwarf_medium_rare() : AchievementCriteriaScript("achievement_iron_dwarf_medium_rare")
+    { }
 
-    bool OnCheck(Player*  /*player*/, Unit* target, uint32 /*criteria_id*/) override
+    bool OnCheck(Player* /*player*/, Unit* target, uint32) override
     {
-        return target && target->GetEntry() == NPC_RAZORSCALE;
+        return target && target->GetAI() && target->GetAI()->GetData(DATA_IRON_DWARF_ID);
     }
 };
 
 void AddSC_boss_razorscale()
 {
-    new boss_razorscale();
-    new npc_ulduar_expedition_commander();
-    new npc_ulduar_harpoonfirestate();
-    new npc_ulduar_expedition_engineer();
-    new go_ulduar_working_harpoon();
-    new npc_ulduar_dark_rune_guardian();
-    new npc_ulduar_dark_rune_watcher();
-    new npc_ulduar_dark_rune_sentinel();
+    RegisterUlduarCreatureAI(boss_razorscale);
+    RegisterUlduarCreatureAI(npc_expedition_commander);
+    RegisterUlduarCreatureAI(npc_expedition_defender);
+    RegisterUlduarCreatureAI(npc_expedition_trapper);
+    RegisterUlduarCreatureAI(npc_expedition_engineer);
+    RegisterUlduarCreatureAI(npc_razorscale_spawner);
+    RegisterUlduarCreatureAI(npc_razorscale_harpoon_fire_state);
+    RegisterUlduarCreatureAI(npc_razorscale_devouring_flame);
+    RegisterUlduarCreatureAI(npc_razorscale_dark_rune_watcher);
+    RegisterUlduarCreatureAI(npc_razorscale_dark_rune_guardian);
+    RegisterUlduarCreatureAI(npc_razorscale_dark_rune_sentinel);
+    new go_razorscale_harpoon();
+    new go_razorscale_mole_machine();
+    RegisterSpellScript(spell_razorscale_flame_breath);
+    RegisterSpellScript(spell_razorscale_summon_iron_dwarves);
+    RegisterSpellAndAuraScriptPair(spell_razorscale_fuse_armor, spell_razorscale_fuse_armor);
+    RegisterSpellScript(spell_razorscale_firebolt);
     new achievement_quick_shave();
     new achievement_iron_dwarf_medium_rare();
 }

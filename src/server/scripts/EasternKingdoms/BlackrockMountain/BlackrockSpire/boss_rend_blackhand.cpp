@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -45,7 +45,7 @@ enum Says
     SAY_NEFARIUS_6                  = 6,
     SAY_NEFARIUS_7                  = 7,
     SAY_NEFARIUS_8                  = 8,
-    SAY_NEFARIUS_9                  = 9
+    SAY_NEFARIUS_9                  = 9,
 };
 
 enum Adds
@@ -61,7 +61,7 @@ enum Misc
     NEFARIUS_PATH_2                 = 1379671,
     NEFARIUS_PATH_3                 = 1379672,
     REND_PATH_1                     = 1379680,
-    REND_PATH_2                     = 1379681
+    REND_PATH_2                     = 1379681,
 };
 
 /*Position const GythLoc =      { 211.762f,  -397.5885f, 111.1817f,  4.747295f   };
@@ -96,7 +96,7 @@ enum Events
     EVENT_TELEPORT_2                = 29,
     EVENT_WHIRLWIND                 = 30,
     EVENT_CLEAVE                    = 31,
-    EVENT_MORTAL_STRIKE             = 32
+    EVENT_MORTAL_STRIKE             = 32,
 };
 
 struct boss_rend_blackhand : public BossAI
@@ -116,9 +116,9 @@ struct boss_rend_blackhand : public BossAI
 
         me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_PREPARATION);
         me->SetImmuneToAll(true);
-        gythEvent = false;
-        victorGUID.Clear();
-        waveDoorGUID.Clear();
+        _gythEvent = false;
+        _victorGUID.Clear();
+        _waveDoorGUID.Clear();
         _currentWave = 0;
 
         summons.DespawnAll();
@@ -135,9 +135,7 @@ struct boss_rend_blackhand : public BossAI
     void SummonedCreatureDies(Creature* /*creature*/, Unit* /*killer*/) override
     {
         if (!summons.IsAnyCreatureAlive())
-        {
             events.ScheduleEvent(EVENT_WAVES_TEXT_1 + _currentWave, 10s);
-        }
     }
 
     void JustSummoned(Creature* summon) override
@@ -148,19 +146,14 @@ struct boss_rend_blackhand : public BossAI
         {
             me->DespawnOrUnsummon();
             return;
-
-            if (!summons.IsAnyCreatureAlive())
-            {
-                events.ScheduleEvent(EVENT_WAVES_TEXT_1 + _currentWave, 10s);
-            }
         }
 
         summon->AI()->DoZoneInCombat(nullptr, 100.0f);
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         events.ScheduleEvent(EVENT_WHIRLWIND, 13s, 15s);
         events.ScheduleEvent(EVENT_CLEAVE, 15s, 17s);
         events.ScheduleEvent(EVENT_MORTAL_STRIKE, 17s, 19s);
@@ -194,9 +187,7 @@ struct boss_rend_blackhand : public BossAI
     void SummonedCreatureDespawn(Creature* creature) override
     {
         if (creature->IsAlive() && !summons.IsAnyCreatureInCombat())
-        {
             instance->SetBossState(DATA_WARCHIEF_REND_BLACKHAND, FAIL);
-        }
 
         BossAI::SummonedCreatureDespawn(creature);
     }
@@ -205,24 +196,22 @@ struct boss_rend_blackhand : public BossAI
     {
         if (type == AREATRIGGER && data == AREATRIGGER_BLACKROCK_STADIUM)
         {
-            if (!gythEvent)
+            if (!_gythEvent)
             {
-                gythEvent = true;
+                _gythEvent = true;
 
                 if (Creature* victor = me->FindNearestCreature(NPC_LORD_VICTOR_NEFARIUS, 5.0f))
                 {
                     if (!victor->IsAlive())
-                    {
                         victor->Respawn(true);
-                    }
 
-                    victorGUID = victor->GetGUID();
+                    _victorGUID = victor->GetGUID();
                 }
 
                 if (GameObject* portcullis = me->FindNearestGameObject(GO_DR_PORTCULLIS, 50.0f))
-                    waveDoorGUID = portcullis->GetGUID();
+                    _waveDoorGUID = portcullis->GetGUID();
 
-                events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0);
+                events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
                 events.ScheduleEvent(EVENT_START_1, 1s);
             }
         }
@@ -234,18 +223,16 @@ struct boss_rend_blackhand : public BossAI
         {
             switch (id)
             {
-                case 5:
+                case 6:
                     events.ScheduleEvent(EVENT_TELEPORT_1, 2s);
                     break;
             }
         }
     }
 
-    Creature* victor() { return ObjectAccessor::GetCreature(*me, victorGUID); }
-
     void UpdateAI(uint32 diff) override
     {
-        if (gythEvent)
+        if (_gythEvent)
         {
             events.Update(diff);
 
@@ -257,8 +244,8 @@ struct boss_rend_blackhand : public BossAI
                         instance->SetBossState(DATA_WARCHIEF_REND_BLACKHAND, IN_PROGRESS);
                         instance->SetData(DATA_VAELASTRASZ, NOT_STARTED);
 
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_0);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_0);
 
                         if (GameObject* door2 = me->GetMap()->GetGameObject(instance->GetGuidData(GO_GYTH_ENTRY_DOOR)))
                             door2->SetGoState(GO_STATE_READY);
@@ -266,32 +253,32 @@ struct boss_rend_blackhand : public BossAI
                         events.ScheduleEvent(EVENT_START_2, 4s);
                         break;
                     case EVENT_START_2:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0s);
-                        if (victor())
-                            victor()->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
                         events.ScheduleEvent(EVENT_START_3, 4s);
                         break;
                     case EVENT_START_3:
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_1);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_1);
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 2s);
                         events.ScheduleEvent(EVENT_TURN_TO_REND, 4s);
                         break;
                     case EVENT_TURN_TO_REND:
-                        if (victor())
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
                         {
-                            victor()->SetFacingToObject(me);
-                            victor()->HandleEmoteCommand(EMOTE_ONESHOT_TALK);
+                            victor->SetFacingToObject(me);
+                            victor->HandleEmoteCommand(EMOTE_ONESHOT_TALK);
                         }
                         break;
                     case EVENT_TURN_TO_PLAYER:
-                        if (victor())
-                            if (Unit* player = victor()->SelectNearestPlayer(60.0f))
-                                victor()->SetFacingToObject(player);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            if (Unit* player = victor->SelectNearestPlayer(60.0f))
+                                victor->SetFacingToObject(player);
                         break;
                     case EVENT_TURN_TO_FACING_1:
-                        if (victor())
-                            victor()->SetFacingTo(1.518436f);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->SetFacingTo(1.518436f);
                         break;
                     case EVENT_TURN_TO_FACING_2:
                         me->SetFacingTo(1.658063f);
@@ -300,32 +287,32 @@ struct boss_rend_blackhand : public BossAI
                         me->SetFacingTo(1.500983f);
                         break;
                     case EVENT_WAVES_EMOTE_1:
-                        if (victor())
-                            victor()->HandleEmoteCommand(EMOTE_ONESHOT_QUESTION);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->HandleEmoteCommand(EMOTE_ONESHOT_QUESTION);
                         break;
                     case EVENT_WAVES_EMOTE_2:
                         me->HandleEmoteCommand(EMOTE_ONESHOT_ROAR);
                         break;
                     case EVENT_WAVES_TEXT_1:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0s);
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_2);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_2);
                         me->HandleEmoteCommand(EMOTE_ONESHOT_TALK);
                         events.ScheduleEvent(EVENT_TURN_TO_FACING_1, 4s);
                         events.ScheduleEvent(EVENT_WAVES_EMOTE_1, 5s);
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 3s);
                         break;
                     case EVENT_WAVES_TEXT_2:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0s);
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_3);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_3);
                         events.ScheduleEvent(EVENT_TURN_TO_FACING_1, 4s);
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 3s);
                         break;
                     case EVENT_WAVES_TEXT_3:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0);
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_4);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_4);
                         events.ScheduleEvent(EVENT_TURN_TO_FACING_1, 4s);
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 3s);
                         break;
@@ -336,42 +323,42 @@ struct boss_rend_blackhand : public BossAI
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 3s);
                         break;
                     case EVENT_WAVES_TEXT_5:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0s);
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_5);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_5);
                         events.ScheduleEvent(EVENT_TURN_TO_FACING_1, 4s);
                         events.ScheduleEvent(EVENT_SPAWN_WAVE, 3s);
                         break;
                     case EVENT_WAVES_COMPLETE_TEXT_1:
-                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0s);
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_6);
+                        events.ScheduleEvent(EVENT_TURN_TO_PLAYER, 0ms);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_6);
                         events.ScheduleEvent(EVENT_TURN_TO_FACING_1, 4s);
                         events.ScheduleEvent(EVENT_WAVES_COMPLETE_TEXT_2, 13s);
                         break;
                     case EVENT_WAVES_COMPLETE_TEXT_2:
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_7);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_7);
                         Talk(SAY_BLACKHAND_2);
                         events.ScheduleEvent(EVENT_PATH_REND, 1s);
                         events.ScheduleEvent(EVENT_WAVES_COMPLETE_TEXT_3, 4s);
                         break;
                     case EVENT_WAVES_COMPLETE_TEXT_3:
-                        if (victor())
-                            victor()->AI()->Talk(SAY_NEFARIUS_8);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->AI()->Talk(SAY_NEFARIUS_8);
                         events.ScheduleEvent(EVENT_PATH_NEFARIUS, 1s);
                         events.ScheduleEvent(EVENT_PATH_REND, 1s);
                         break;
                     case EVENT_PATH_NEFARIUS:
-                        if (victor())
-                            victor()->GetMotionMaster()->MovePath(NEFARIUS_PATH_1, true);
+                        if (Creature* victor = ObjectAccessor::GetCreature(*me, _victorGUID))
+                            victor->GetMotionMaster()->MoveWaypoint(NEFARIUS_PATH_1, true);
                         break;
                     case EVENT_PATH_REND:
-                        me->GetMotionMaster()->MovePath(REND_PATH_1, false);
+                        me->GetMotionMaster()->MoveWaypoint(REND_PATH_1, false);
                         break;
                     case EVENT_TELEPORT_1:
                         me->NearTeleportTo(194.2993f, -474.0814f, 121.4505f, -0.01225555f);
-                        events.ScheduleEvent(EVENT_TELEPORT_2, 13000);
+                        events.ScheduleEvent(EVENT_TELEPORT_2, 13s);
                         break;
                     case EVENT_TELEPORT_2:
                         me->NearTeleportTo(216.485f, -434.93f, 110.888f, -0.01225555f);
@@ -419,19 +406,17 @@ struct boss_rend_blackhand : public BossAI
     {
         me->SummonCreatureGroup(_currentWave);
 
-        if (GameObject* waveDoor = me->GetMap()->GetGameObject(waveDoorGUID))
-        {
+        if (GameObject* waveDoor = me->GetMap()->GetGameObject(_waveDoorGUID))
             waveDoor->UseDoorOrButton();
-        }
 
         ++_currentWave;
     }
 
 private:
-    bool gythEvent;
+    bool   _gythEvent;
     uint8 _currentWave;
-    ObjectGuid victorGUID;
-    ObjectGuid waveDoorGUID;
+    ObjectGuid _victorGUID;
+    ObjectGuid _waveDoorGUID;
 };
 
 void AddSC_boss_rend_blackhand()

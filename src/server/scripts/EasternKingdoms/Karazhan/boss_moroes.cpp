@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -16,6 +16,7 @@
  */
 
 #include "CreatureScript.h"
+#include "GameTime.h"
 #include "ScriptedCreature.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
@@ -75,22 +76,6 @@ struct boss_moroes : public BossAI
     boss_moroes(Creature* creature) : BossAI(creature, DATA_MOROES)
     {
         _activeGuests = 0;
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
-
-    void InitializeAI() override
-    {
-        BossAI::InitializeAI();
-        InitializeGuests();
-    }
-
-    void JustReachedHome() override
-    {
-        BossAI::JustReachedHome();
-        InitializeGuests();
     }
 
     void InitializeGuests()
@@ -100,16 +85,18 @@ struct boss_moroes : public BossAI
 
         if (_activeGuests == 0)
         {
-            _activeGuests |= 0x3F;
+            _activeGuests = 0x3F;
             uint8 rand1 = RAND(0x01, 0x02, 0x04);
             uint8 rand2 = RAND(0x08, 0x10, 0x20);
             _activeGuests &= ~(rand1 | rand2);
         }
-        for (uint8 i = 0; i < MAX_GUEST_COUNT; ++i)
+
+        uint8 positionIndex = 0;
+        for (uint8 i = 0; i < MAX_GUEST_COUNT && positionIndex < ACTIVE_GUEST_COUNT; ++i)
         {
             if ((1 << i) & _activeGuests)
             {
-                me->SummonCreature(GuestEntries[i], GuestsPosition[summons.size()], TEMPSUMMON_MANUAL_DESPAWN);
+                me->SummonCreature(GuestEntries[i], GuestsPosition[positionIndex++], TEMPSUMMON_MANUAL_DESPAWN);
             }
         }
 
@@ -131,8 +118,11 @@ struct boss_moroes : public BossAI
     {
         BossAI::Reset();
         DoCastSelf(SPELL_DUAL_WIELD, true);
-        _recentlySpoken = false;
         _vanished = false;
+        me->SetImmuneToAll(false);
+        me->SetReactState(REACT_AGGRESSIVE);
+
+        InitializeGuests();
 
         ScheduleHealthCheckEvent(30, [&] {
             DoCastSelf(SPELL_FRENZY, true);
@@ -153,10 +143,14 @@ struct boss_moroes : public BossAI
             _vanished = true;
             Talk(SAY_SPECIAL);
             DoCastSelf(SPELL_VANISH);
-            me->SetImmuneToAll(true);
+            // Vanish has no Sanctuary effect; without this, projectiles already in flight land and break the stealth
+            me->m_lastSanctuaryTime = GameTime::GetGameTimeMS().count();
+            me->SetImmuneToAll(true, true);
+            me->SetReactState(REACT_PASSIVE);
             scheduler.Schedule(5s, 7s, [this](TaskContext)
             {
                 me->SetImmuneToAll(false);
+                me->SetReactState(REACT_AGGRESSIVE);
                 DoCastSelf(SPELL_VANISH_TELEPORT);
                 _vanished = false;
             });
@@ -178,15 +172,7 @@ struct boss_moroes : public BossAI
 
     void KilledUnit(Unit* victim) override
     {
-        if (!_recentlySpoken && victim->IsPlayer())
-        {
-            Talk(SAY_KILL);
-            _recentlySpoken = true;
-            scheduler.Schedule(5s, [this](TaskContext)
-            {
-                _recentlySpoken = false;
-            });
-        }
+        Talk(SAY_KILL, victim);
     }
 
     void JustDied(Unit* killer) override
@@ -207,6 +193,9 @@ struct boss_moroes : public BossAI
             }
         }
 
+        if (guestList.empty())
+            return nullptr;
+
         return Acore::Containers::SelectRandomContainerElement(guestList);
     }
 
@@ -215,12 +204,12 @@ struct boss_moroes : public BossAI
         bool guestsInRoom = true;
         summons.DoForAllSummons([&guestsInRoom](WorldObject* summon)
         {
-            if ((summon->ToCreature()->GetPositionX()) < -11028.f || (summon->ToCreature()->GetPositionY()) < -1955.f) //boundaries of the two doors
+            Creature* creature = summon->ToCreature();
+            if (creature->IsAlive() &&
+                ((creature->GetPositionX() < -11028.f) || (creature->GetPositionY() < -1955.f))) // boundaries of the two doors
             {
                 guestsInRoom = false;
-                return false;
             }
-            return true;
         });
 
         return guestsInRoom;
@@ -233,10 +222,6 @@ struct boss_moroes : public BossAI
         if (!CheckGuestsInRoom())
         {
             EnterEvadeMode();
-            summons.DoForAllSummons([](WorldObject* summon)
-            {
-                summon->ToCreature()->DespawnOnEvade(5s);
-            });
             return;
         }
 
@@ -252,7 +237,6 @@ struct boss_moroes : public BossAI
     private:
         EventMap _events2;
         uint8 _activeGuests;
-        bool _recentlySpoken;
         bool _vanished;
 };
 

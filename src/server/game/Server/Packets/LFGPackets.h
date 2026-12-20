@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,8 +18,13 @@
 #ifndef LFGPackets_h__
 #define LFGPackets_h__
 
+#include "LFG.h"
 #include "Packet.h"
 #include "PacketUtilities.h"
+
+// The lock blocks of SMSG_LFG_PLAYER_INFO, SMSG_LFG_PARTY_INFO and SMSG_LFG_JOIN_RESULT
+void BuildPlayerLockDungeonBlock(ByteBuffer& data, lfg::LfgLockMap const& lock);
+void BuildPartyLockDungeonBlock(ByteBuffer& data, lfg::LfgLockPartyMap const& lockMap);
 
 namespace WorldPackets::LFG
 {
@@ -44,6 +49,18 @@ namespace WorldPackets::LFG
         LFGLeave(WorldPacket&& packet) : ClientPacket(CMSG_LFG_LEAVE, std::move(packet)) { }
 
         void Read() override { };
+    };
+
+    class LFGJoinResult final : public ServerPacket
+    {
+    public:
+        LFGJoinResult() : ServerPacket(SMSG_LFG_JOIN_RESULT, 4 + 4 + 1) { }
+
+        WorldPacket const* Write() override;
+
+        uint32 Result = 0;
+        uint32 State = 0;
+        lfg::LfgLockPartyMap LockMap;
     };
 }
 

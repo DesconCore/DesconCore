@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -17,6 +17,8 @@
 
 #include "CreatureScript.h"
 #include "ScriptedCreature.h"
+#include "SpellScript.h"
+#include "SpellScriptLoader.h"
 #include "naxxramas.h"
 
 enum Yells
@@ -30,8 +32,8 @@ enum Yells
 
 enum Spells
 {
-    SPELL_HATEFUL_STRIKE_10         = 41926,
-    SPELL_HATEFUL_STRIKE_25         = 59192,
+    SPELL_HATEFUL_STRIKE_PRIMER     = 28307,
+    SPELL_HATEFUL_STRIKE            = 28308,
     SPELL_FRENZY                    = 28131,
     SPELL_BERSERK                   = 26662,
     SPELL_SLIME_BOLT                = 32309
@@ -47,7 +49,8 @@ enum Events
 
 enum Misc
 {
-    ACHIEV_TIMED_START_EVENT        = 10286
+    ACHIEV_TIMED_START_EVENT        = 10286,
+    HATEFUL_THREAT_AMT              = 1000
 };
 
 class boss_patchwerk : public CreatureScript
@@ -113,53 +116,9 @@ public:
             switch (events.ExecuteEvent())
             {
                 case EVENT_HATEFUL_STRIKE:
-                    {
-                        // Cast Hateful strike on the player with the highest amount of HP within melee distance, and second threat amount
-                        std::list<Unit*> meleeRangeTargets;
-                        Unit* finalTarget = nullptr;
-                        uint8 counter = 0;
-                        auto i = me->GetThreatMgr().GetThreatList().begin();
-                        for (; i != me->GetThreatMgr().GetThreatList().end(); ++i, ++counter)
-                        {
-                            // Gather all units with melee range
-                            Unit* target = (*i)->getTarget();
-                            if (me->IsWithinMeleeRange(target))
-                            {
-                                meleeRangeTargets.push_back(target);
-                            }
-                            // and add threat to most hated
-                            if (counter < RAID_MODE(2, 3))
-                            {
-                                me->AddThreat(target, 500.0f);
-                            }
-                        }
-                        counter = 0;
-                        std::list<Unit*, std::allocator<Unit*>>::iterator itr;
-                        for (itr = meleeRangeTargets.begin(); itr != meleeRangeTargets.end(); ++itr, ++counter)
-                        {
-                            // if there is only one target available
-                            if (meleeRangeTargets.size() == 1)
-                            {
-                                finalTarget = (*itr);
-                            }
-                            else if (counter > 0) // skip first target
-                            {
-                                if (!finalTarget || (*itr)->GetHealth() > finalTarget->GetHealth())
-                                {
-                                    finalTarget = (*itr);
-                                }
-                                // third loop
-                                if (counter >= 2)
-                                    break;
-                            }
-                        }
-                        if (finalTarget)
-                        {
-                            me->CastSpell(finalTarget, RAID_MODE(SPELL_HATEFUL_STRIKE_10, SPELL_HATEFUL_STRIKE_25), false);
-                        }
-                        events.Repeat(1s);
-                        break;
-                    }
+                    DoCastSelf(SPELL_HATEFUL_STRIKE_PRIMER, true);
+                    events.Repeat(1s);
+                    break;
                 case EVENT_BERSERK:
                     Talk(EMOTE_BERSERK);
                     me->CastSpell(me, SPELL_BERSERK, true);
@@ -184,7 +143,73 @@ public:
     };
 };
 
+// 28307 - Hateful Strike Primer
+class spell_patchwerk_hateful_strike_primer : public SpellScript
+{
+    PrepareSpellScript(spell_patchwerk_hateful_strike_primer);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HATEFUL_STRIKE });
+    }
+
+    void SelectTargets(std::list<WorldObject*>& targets)
+    {
+        Unit* caster = GetCaster();
+        Unit* victim = caster->GetVictim();
+
+        // the current victim keeps the first slot: it gets the threat the strike carries, but a player that
+        // overtook it on threat takes the hit instead of it
+        uint32 targetLimit = caster->GetMap()->Is25ManRaid() ? 3 : 2;
+        std::array<Unit*, 3> newTargets = { };
+        auto newTargetsItr = newTargets.begin();
+        auto newTargetsEnd = newTargetsItr + targetLimit;
+
+        if (victim)
+            *newTargetsItr++ = victim;
+
+        for (ThreatReference const* threatRef : caster->GetThreatMgr().GetSortedThreatList())
+        {
+            Unit* threatVictim = threatRef->GetVictim();
+            if (threatVictim == victim || !threatRef->IsOnline() || !threatVictim->IsPlayer()
+                || !caster->IsWithinMeleeRange(threatVictim))
+                continue;
+
+            *newTargetsItr = threatVictim;
+            if (++newTargetsItr == newTargetsEnd)
+                break;
+        }
+
+        // Hateful Strike damages the higher HP target out of the two highest non-MT threats in melee range on 25man
+        if (newTargets[1] && newTargets[2] && newTargets[1]->GetHealth() < newTargets[2]->GetHealth())
+            std::swap(newTargets[1], newTargets[2]);
+
+        targets.assign(newTargets.begin(), newTargetsItr);
+    }
+
+    void HandleEffect(SpellEffIndex effIndex)
+    {
+        Unit* caster = GetCaster();
+
+        // every selected unit gains the threat, dodged or parried strikes included
+        caster->GetThreatMgr().AddThreat(GetHitUnit(), HATEFUL_THREAT_AMT, GetSpellInfo(), true);
+
+        // Hateful Strike damages the second unit on target list (not the MT)
+        // or MT if it is the only target
+        if (GetUnitTargetIndexForEffect(GetHitUnit()->GetGUID(), effIndex) == 1
+            || GetUnitTargetCountForEffect(effIndex) == 1)
+            caster->CastSpell(GetHitUnit(), SPELL_HATEFUL_STRIKE, true);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_patchwerk_hateful_strike_primer::SelectTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+        OnEffectHitTarget += SpellEffectFn(spell_patchwerk_hateful_strike_primer::HandleEffect, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
 void AddSC_boss_patchwerk()
 {
     new boss_patchwerk();
+    RegisterSpellScript(spell_patchwerk_hateful_strike_primer);
 }

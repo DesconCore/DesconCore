@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -56,6 +56,7 @@ class AC_DATABASE_API MySQLConnection
 template <class T>
 friend class DatabaseWorkerPool;
 
+friend class ModuleDatabasePool;
 friend class PingOperation;
 
 public:
@@ -79,7 +80,7 @@ public:
     void RollbackTransaction();
     void CommitTransaction();
     int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction);
-    std::size_t EscapeString(char* to, const char* from, std::size_t length);
+    std::size_t EscapeString(char* to, char const* from, std::size_t length);
     void Ping();
 
     uint32 GetLastError();
@@ -105,9 +106,14 @@ protected:
     PreparedStatementContainer m_stmts; //! PreparedStatements storage
     bool m_reconnecting;  //! Are we reconnecting?
     bool m_prepareError;  //! Was there any error while preparing statements?
+    bool m_inTransaction; //! Is a transaction open on this connection?
+    uint32 m_lostTransactionError; //! Error that lost the open transaction's connection, 0 if none
     MySQLHandle* m_Mysql; //! MySQL Handle.
 
 private:
+    int ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> const& transaction, bool& lostBeforeCommit);
+    int AbortTransaction(std::size_t queryCount, bool& lostBeforeCommit);
+
     ProducerConsumerQueue<SQLOperation*>* m_queue;      //! Queue shared with other asynchronous connections.
     std::unique_ptr<DatabaseWorker> m_worker;           //! Core worker task.
     MySQLConnectionInfo& m_connectionInfo;              //! Connection info (used for logging)

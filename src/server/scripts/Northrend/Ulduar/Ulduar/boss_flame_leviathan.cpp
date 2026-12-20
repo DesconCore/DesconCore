@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -52,10 +52,12 @@ enum LeviathanSpells
     SPELL_NAPALM_25                     = 65026,
     SPELL_INVIS_AND_STEALTH_DETECT      = 18950,
     SPELL_TRANSITUS_SHIELD_IMPACT       = 48387,
+    SPELL_OVERLOAD                      = 63618,
 
     // Shutdown spells
     SPELL_SYSTEMS_SHUTDOWN              = 62475,
     SPELL_OVERLOAD_CIRCUIT              = 62399,
+    SPELL_START_THE_ENGINE              = 62472,
 
     // hard mode
     SPELL_TOWER_OF_STORMS               = 65076,
@@ -64,9 +66,13 @@ enum LeviathanSpells
     SPELL_TOWER_OF_LIFE                 = 64482,
 
     SPELL_HODIRS_FURY                   = 62533,
+    SPELL_HODIRS_FURY_STUN              = 62297,
     SPELL_FREYA_WARD                    = 62906, // removed spawn effect
+    SPELL_FREYA_WARD_SECOND_SUMMON      = 62947,
     SPELL_MIMIRONS_INFERNO              = 62909,
+    SPELL_MIMIRONS_INFERNO_DAMAGE       = 62910,
     SPELL_THORIMS_HAMMER                = 62911,
+    SPELL_LASH                          = 65062,
 
     SPELL_FREYA_DUMMY_BLUE              = 63294,
     SPELL_FREYA_DUMMY_GREEN             = 63295,
@@ -84,26 +90,28 @@ enum LeviathanSpells
     SPELL_LIQUID_PYRITE                 = 62494,
     SPELL_DUSTY_EXPLOSION               = 63360,
     SPELL_DUST_CLOUD_IMPACT             = 54740,
+
+    // Hookshot
+    SPELL_HOOKSHOT_AURA                 = 62336,
+    SPELL_HOOKSHOT                      = 62323,
 };
 
 enum GosNpcs
 {
     NPC_FLAME_LEVIATHAN_TURRET          = 33139,
     NPC_SEAT                            = 33114,
-    NPC_MECHANOLIFT                     = 33214,
     NPC_LIQUID                          = 33189,
+    NPC_POOL_OF_TAR                     = 33090,
 
     // Starting event
-    NPC_ULDUAR_COLOSSUS                 = 33237,
     NPC_BRANN_RADIO                     = 34054,
-    NPC_ULDUAR_GAUNTLET_GENERATOR       = 33571,
-    NPC_DEFENDER_GENERATED              = 33572,
 
     // Hard Mode
     NPC_THORIM_HAMMER_TARGET            = 33364,
     NPC_THORIM_HAMMER                   = 33365,
     NPC_FREYA_WARD_TARGET               = 33366,
     NPC_FREYA_WARD                      = 33367,
+    NPC_WARD_OF_LIFE                    = 34275,
     NPC_MIMIRONS_INFERNO_TARGET         = 33369,
     NPC_MIMIRONS_INFERNO                = 33370,
     NPC_HODIRS_FURY_TARGET              = 33108,
@@ -116,14 +124,14 @@ enum Events
     EVENT_MISSILE                       = 2,
     EVENT_VENT                          = 3,
     EVENT_SPEED                         = 4,
-    EVENT_SUMMON                        = 5,
-    EVENT_REINSTALL                     = 6,
-    EVENT_HODIRS_FURY                   = 7,
-    EVENT_FREYA                         = 8,
-    EVENT_MIMIRONS_INFERNO              = 9,
-    EVENT_THORIMS_HAMMER                = 10,
-    EVENT_SOUND_BEGINNING               = 11,
-    EVENT_POSITION_CHECK                = 12,
+    EVENT_HODIRS_FURY                   = 6,
+    EVENT_FREYA                         = 7,
+    EVENT_MIMIRONS_INFERNO              = 8,
+    EVENT_THORIMS_HAMMER                = 9,
+    EVENT_SOUND_BEGINNING               = 10,
+    EVENT_EJECT_PLAYERS                 = 11,
+    EVENT_LASH                          = 13,
+    EVENT_FREYA_WARD_WAVE               = 14,
 };
 
 enum Texts
@@ -148,17 +156,12 @@ enum Texts
     FLAME_LEVIATHAN_EMOTE_NATURE        = 17,
     FLAME_LEVIATHAN_EMOTE_STORM         = 18,
     FLAME_LEVIATHAN_EMOTE_REACTIVATE    = 19,
+    FLAME_LEVIATHAN_EMOTE_OVERLOAD_START = 20,
 
     // NPC_BRANN_RADIO
     BRANN_RADIO_SAY_FL_START_0          = 0,
     BRANN_RADIO_SAY_FL_START_1          = 1,
     BRANN_RADIO_SAY_FL_START_2          = 2,
-    BRANN_RADIO_SAY_GENERATORS          = 3,
-    BRANN_RADIO_SAY_STATIONS            = 4,
-    BRANN_RADIO_SAY_TOWER_THORIM        = 5,
-    BRANN_RADIO_SAY_TOWER_HODIR         = 6,
-    BRANN_RADIO_SAY_TOWER_FREYA         = 7,
-    BRANN_RADIO_SAY_TOWER_MIMIRON       = 8,
 
     // Vehicle Repair - Said by a spell, BroadcastTextID, same as FLAME_LEVIATHAN_EMOTE_REPAIR
     VEHICLE_EMOTE_REPAIR                = 33538,
@@ -188,325 +191,330 @@ enum Misc
     ACTION_START_BRANN_EVENT            = 3,
     ACTION_DESPAWN_ADDS                 = 4,
     ACTION_DELAY_CANNON                 = 5,
-    ACTION_DESTROYED_TURRET             = 6,
+
+    // sniffed: five per beam per wave
+    FREYA_WARD_LASHERS_PER_WAVE         = 5,
 };
 
 const Position homePos = {322.39f, -14.5f, 409.8f, 3.14f};
 
-class boss_flame_leviathan : public CreatureScript
+struct boss_flame_leviathan : public BossAI
 {
-public:
-    boss_flame_leviathan() : CreatureScript("boss_flame_leviathan") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    boss_flame_leviathan(Creature* creature) : BossAI(creature, BOSS_LEVIATHAN), vehicle(me->GetVehicleKit())
     {
-        return GetUlduarAI<boss_flame_leviathanAI>(pCreature);
+        assert(vehicle);
     }
 
-    struct boss_flame_leviathanAI : public ScriptedAI
+    Vehicle* vehicle;
+
+    uint32 _startTimer;
+    uint32 _speakTimer;
+    uint8 _towersCount;
+    bool _shutdown;
+    uint8 _overloadCircuitCount;
+
+    // Custom
+    void RadioSay(uint8 textid);
+    void ActivateTowers();
+    void TurnGates(bool _start, bool _death);
+    void TurnHealStations(bool _apply);
+    void ScheduleEvents();
+    void SummonTowerHelpers(uint8 towerId);
+
+    bool IsInCombatWithPlayer() const
     {
-        boss_flame_leviathanAI(Creature* pCreature) : ScriptedAI(pCreature), vehicle(me->GetVehicleKit()), summons(me)
+        return std::ranges::any_of(me->GetCombatManager().GetPvECombatRefs(),
+            [this](CombatReference* ref)
+            {
+                Player* player = ref->GetOther(me)->GetCharmerOrOwnerPlayerOrPlayerItself();
+                return player && player->IsAlive();
+            },
+            [](auto const& entry) { return entry.second; });
+    }
+
+    void JustReachedHome() override
+    {
+        _JustReachedHome();
+        me->setActive(false);
+        me->RemoveAurasDueToSpell(SPELL_GATHERING_SPEED);
+    }
+
+    void EnterEvadeMode(EvadeReason why = EVADE_REASON_OTHER) override
+    {
+        if (why == EVADE_REASON_BOUNDARY || why == EVADE_REASON_NO_HOSTILES)
+            DoCastSelf(SPELL_OVERLOAD, true);
+
+        CreatureAI::EnterEvadeMode(why);
+        instance->StorePersistentData(PERSISTENT_DATA_UNBROKEN_FAIL, 1);
+    }
+
+    void MoveInLineOfSight(Unit* unit) override {
+        if (_startTimer || _speakTimer)
+            return;
+
+        BossAI::MoveInLineOfSight(unit);
+    }
+
+    void JustSummoned(Creature* cr)  override
+    {
+        if (cr->GetEntry() != NPC_FLAME_LEVIATHAN_TURRET && cr->GetEntry() != NPC_SEAT)
+            summons.Summon(cr);
+    }
+
+    void SummonedCreatureDespawn(Creature* cr) override { summons.Despawn(cr); }
+
+    void SummonedCreatureDespawnAll() override
+    {
+        BossAI::SummonedCreatureDespawnAll();
+        DespawnAccessories(vehicle);
+    }
+
+    static void DespawnAccessories(Vehicle* kit)
+    {
+        std::vector<Creature*> accessories;
+        for (auto const& seat : kit->Seats)
+            if (Creature* accessory = ObjectAccessor::GetCreature(*kit->GetBase(), seat.second.Passenger.Guid))
+                accessories.push_back(accessory);
+
+        for (Creature* accessory : accessories)
         {
-            m_pInstance = pCreature->GetInstanceScript();
-            assert(vehicle);
+            if (Vehicle* accessoryKit = accessory->GetVehicleKit())
+                DespawnAccessories(accessoryKit);
+
+            accessory->DespawnOrUnsummon();
         }
+    }
 
-        InstanceScript* m_pInstance;
-        Vehicle* vehicle;
-        EventMap events;
-        SummonList summons;
+    void SpellHit(Unit* caster, SpellInfo const* spellInfo) override;
+    void JustDied(Unit*) override;
+    void KilledUnit(Unit* who) override;
+    void SpellHitTarget(Unit* target, SpellInfo const* spell) override;
 
-        uint32 _startTimer;
-        uint32 _speakTimer;
-        uint8 _towersCount;
-        bool _shutdown;
-        uint32 _destroyedTurretCount;
+    void AttackStart(Unit* who) override
+    {
+        if (Unit* veh = who->GetVehicleBase())
+            BossAI::AttackStart(veh);
+        else
+            BossAI::AttackStart(who);
+    }
 
-        // Custom
-        void BindPlayers();
-        void RadioSay(uint8 textid);
-        void ActivateTowers();
-        void TurnGates(bool _start, bool _death);
-        void TurnHealStations(bool _apply);
-        void ScheduleEvents();
-        void SummonTowerHelpers(uint8 towerId);
+    void JustEngagedWith(Unit*) override
+    {
+        ScheduleEvents();
+        Talk(FLAME_LEVIATHAN_SAY_AGGRO);
 
-        // Original
-        void JustReachedHome() override
+        me->setActive(true);
+        me->SetHomePosition(homePos);
+        TurnHealStations(false);
+        ActivateTowers();
+        instance->SetBossState(BOSS_LEVIATHAN, SPECIAL);
+
+        me->SetInCombatWithZone();
+
+        if (!_startTimer)
         {
-            // For achievement
-            if (m_pInstance)
-                m_pInstance->SetData(DATA_UNBROKEN_ACHIEVEMENT, 0);
-            me->setActive(false);
+            TurnGates(true, false);
         }
+    }
 
-        void MoveInLineOfSight(Unit*) override {}
-        void JustSummoned(Creature* cr)  override
+    void InitializeAI() override
+    {
+        if (instance->GetBossState(BOSS_LEVIATHAN) == SPECIAL)
         {
-            if (cr->GetEntry() != NPC_FLAME_LEVIATHAN_TURRET && cr->GetEntry() != NPC_SEAT)
-                summons.Summon(cr);
-        }
-
-        void SummonedCreatureDespawn(Creature* cr) override { summons.Despawn(cr); }
-        void SpellHit(Unit* caster, SpellInfo const* spellInfo) override;
-        void JustDied(Unit*) override;
-        void KilledUnit(Unit* who) override;
-        void SpellHitTarget(Unit* target, SpellInfo const* spell) override;
-
-        void AttackStart(Unit* who) override
-        {
-            if (Unit* veh = who->GetVehicleBase())
-                ScriptedAI::AttackStart(veh);
-            else
-                ScriptedAI::AttackStart(who);
-        }
-
-        void JustEngagedWith(Unit*) override
-        {
-            ScheduleEvents();
-            Talk(FLAME_LEVIATHAN_SAY_AGGRO);
-
-            me->setActive(true);
             me->SetHomePosition(homePos);
-            TurnHealStations(false);
-            ActivateTowers();
-            if (m_pInstance)
-                m_pInstance->SetData(TYPE_LEVIATHAN, SPECIAL);
-
-            BindPlayers();
-            me->SetInCombatWithZone();
-
-            if (!_startTimer)
-            {
-                TurnGates(true, false);
-            }
+            me->UpdatePosition(homePos);
+            me->StopMovingOnCurrentPos();
         }
 
-        void InitializeAI() override
-        {
-            if (m_pInstance && m_pInstance->GetData(TYPE_LEVIATHAN) == SPECIAL)
-            {
-                me->SetHomePosition(homePos);
-                me->UpdatePosition(homePos);
-                me->StopMovingOnCurrentPos();
-            }
+        BossAI::InitializeAI();
+    }
 
-            ScriptedAI::InitializeAI();
+    void Reset() override
+    {
+        // Special immunity case
+        me->CastSpell(me, SPELL_INVIS_AND_STEALTH_DETECT, true);
+        me->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED, true);
+
+        summons.DoAction(ACTION_DESPAWN_ADDS);
+        summons.DespawnAll();
+        events.Reset();
+
+        // The stun lasts 60s and is applied to dead players too, nothing else clears it once the fight ends
+        instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_HODIRS_FURY_STUN);
+
+        _shutdown = false;
+        _startTimer = 1;
+        _speakTimer = 0;
+        _towersCount = 0;
+        _overloadCircuitCount = 0;
+
+        if (instance->GetBossState(BOSS_LEVIATHAN) != SPECIAL)
+        {
+            instance->SetBossState(BOSS_LEVIATHAN, NOT_STARTED);
+            me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+        }
+        else
+        {
+            me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+
+            if (!me->IsInEvadeMode())
+                instance->SetData(DATA_VEHICLE_SPAWN, VEHICLE_POS_LEVIATHAN);
+
+            _startTimer = 0;
         }
 
-        void Reset() override
+        TurnGates(false, false);
+        TurnHealStations(true);
+    }
+
+    uint32 GetData(uint32 param) const override
+    {
+        if (param == DATA_GET_TOWER_COUNT)
+            return _towersCount;
+        if (param == DATA_GET_SHUTDOWN)
+            return !_shutdown;
+
+        return 0;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        // THIS IS USED ONLY FOR FIRST ENGAGE!
+        if (_startTimer)
         {
-            // Special immunity case
-            me->CastSpell(me, SPELL_INVIS_AND_STEALTH_DETECT, true);
-            me->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_USE_NORMAL_MOVEMENT_SPEED, true);
-
-            summons.DoAction(ACTION_DESPAWN_ADDS);
-            summons.DespawnAll();
-            events.Reset();
-
-            _shutdown = false;
-            _startTimer = 1;
-            _speakTimer = 0;
-            _towersCount = 0;
-            _destroyedTurretCount = 0;
-
-            if (m_pInstance)
+            _startTimer += diff;
+            if (_startTimer >= 4000)
             {
-                if (m_pInstance->GetData(TYPE_LEVIATHAN) != SPECIAL)
-                {
-                    m_pInstance->SetData(TYPE_LEVIATHAN, NOT_STARTED);
-                    me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
-                }
+                // Colossus dead, players in range
+                if (me->FindNearestCreature(NPC_ULDUAR_COLOSSUS, 250.0f, true) || !SelectTargetFromPlayerList(250.0f))
+                    _startTimer = 1;
                 else
                 {
-                    me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
-                    m_pInstance->SetData(DATA_VEHICLE_SPAWN, VEHICLE_POS_LEVIATHAN);
                     _startTimer = 0;
+                    _speakTimer = 1;
                 }
             }
-
-            TurnGates(false, false);
-            TurnHealStations(true);
+            return;
         }
 
-        uint32 GetData(uint32 param) const override
+        if (_speakTimer)
         {
-            if (param == DATA_GET_TOWER_COUNT)
-                return _towersCount;
-            if (param == DATA_GET_SHUTDOWN)
-                return !_shutdown;
-
-            return 0;
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            // THIS IS USED ONLY FOR FIRST ENGAGE!
-            if (_startTimer)
+            _speakTimer += diff;
+            if (_speakTimer <= 10000)
             {
-                _startTimer += diff;
-                if (_startTimer >= 4000)
-                {
-                    // Colossus dead, players in range
-                    if (me->FindNearestCreature(NPC_ULDUAR_COLOSSUS, 250.0f, true) || !SelectTargetFromPlayerList(250.0f))
-                        _startTimer = 1;
-                    else
-                    {
-                        _startTimer = 0;
-                        _speakTimer = 1;
-                    }
-                }
-                return;
+                _speakTimer = 10000;
+                RadioSay(BRANN_RADIO_SAY_FL_START_0);
             }
-
-            if (_speakTimer)
+            else if (_speakTimer > 16000 && _speakTimer < 20000)
             {
-                _speakTimer += diff;
-                if (_speakTimer <= 10000)
-                {
-                    _speakTimer = 10000;
-                    RadioSay(BRANN_RADIO_SAY_FL_START_0);
-                }
-                else if (_speakTimer > 16000 && _speakTimer < 20000)
-                {
-                    _speakTimer = 20000;
-                    RadioSay(BRANN_RADIO_SAY_FL_START_1);
-                }
-                else if (_speakTimer > 24000 && _speakTimer < 40000)
-                {
-                    _speakTimer = 40000;
-                    RadioSay(BRANN_RADIO_SAY_FL_START_2);
-                }
-                else if (_speakTimer > 41000 && _speakTimer < 60000)
-                {
-                    me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
-                    TurnGates(true, false);
-                    me->MonsterMoveWithSpeed(homePos.GetPositionX(), homePos.GetPositionY(), homePos.GetPositionZ(), 100.0f);
-                    me->UpdatePosition(homePos);
-                    _speakTimer = 60000;
-                }
-                else if (_speakTimer > 63500)
-                {
-                    me->SetInCombatWithZone();
-                    if (!me->GetVictim())
-                    {
-                        me->CastSpell(me, SPELL_PURSUED, false);
-                        events.RescheduleEvent(EVENT_PURSUE, 31s);
-                    }
-                    _speakTimer = 0;
-                }
-                return;
+                _speakTimer = 20000;
+                RadioSay(BRANN_RADIO_SAY_FL_START_1);
             }
-
-            if (!UpdateVictim())
-                return;
-
-            events.Update(diff);
-            if (me->HasUnitState(UNIT_STATE_CASTING))
-                return;
-
-            switch (events.ExecuteEvent())
+            else if (_speakTimer > 24000 && _speakTimer < 40000)
             {
-                case EVENT_POSITION_CHECK:
-                    if (me->GetPositionX() > 450 || me->GetPositionX() < 120)
-                    {
-                        EnterEvadeMode();
-                        return;
-                    }
-                    events.Repeat(5s);
-                    break;
-                case EVENT_PURSUE:
-                    Talk(FLAME_LEVIATHAN_SAY_PURSUE);
+                _speakTimer = 40000;
+                RadioSay(BRANN_RADIO_SAY_FL_START_2);
+            }
+            else if (_speakTimer > 41000 && _speakTimer < 60000)
+            {
+                me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+                TurnGates(true, false);
+                me->GetMotionMaster()->MovePoint(0, homePos.GetPositionX(), homePos.GetPositionY(), homePos.GetPositionZ(), FORCED_MOVEMENT_NONE, 100.0f);
+                _speakTimer = 60000;
+            }
+            else if (_speakTimer > 63500)
+            {
+                me->SetInCombatWithZone();
+                if (!me->GetVictim())
+                {
                     me->CastSpell(me, SPELL_PURSUED, false);
                     events.RescheduleEvent(EVENT_PURSUE, 31s);
-                    return;
-                case EVENT_SPEED:
-                    me->CastSpell(me, SPELL_GATHERING_SPEED, false);
-                    events.Repeat(15s);
-                    return;
-                case EVENT_MISSILE:
-                    me->CastSpell(me, SPELL_MISSILE_BARRAGE, true);
-                    events.Repeat(4s);
-                    return;
-                case EVENT_VENT:
-                    me->CastSpell(me, SPELL_FLAME_VENTS, false);
-                    events.Repeat(20s);
-                    return;
-                case EVENT_SUMMON:
-                    if (summons.size() < 20)
-                        if (Creature* lift = DoSummonFlyer(NPC_MECHANOLIFT, me, 30.0f, 50.0f, 0))
-                            lift->GetMotionMaster()->MoveRandom(100);
-
-                    events.Repeat(4s);
-                    return;
-                case EVENT_SOUND_BEGINNING:
-                    if (_towersCount)
-                        Talk(FLAME_LEVIATHAN_SAY_HARDMODE);
-                    else
-                        Talk(FLAME_LEVIATHAN_SAY_TOWER_NONE);
-                    return;
-                case EVENT_REINSTALL:
-                    for (uint8 i = RAID_MODE(0, 2); i < 4; ++i)
-                        if (Unit* seat = vehicle->GetPassenger(i))
-                            if (seat->IsCreature())
-                                seat->ToCreature()->AI()->EnterEvadeMode();
-                    Talk(FLAME_LEVIATHAN_EMOTE_REACTIVATE);
-                    return;
-                case EVENT_THORIMS_HAMMER:
-                    SummonTowerHelpers(TOWER_OF_STORMS);
-                    events.Repeat(1min, 2min);
-                    Talk(FLAME_LEVIATHAN_EMOTE_STORM);
-                    Talk(FLAME_LEVIATHAN_SAY_TOWER_STORM);
-                    return;
-                case EVENT_FREYA:
-                    SummonTowerHelpers(TOWER_OF_LIFE);
-                    Talk(FLAME_LEVIATHAN_EMOTE_NATURE);
-                    Talk(FLAME_LEVIATHAN_SAY_TOWER_NATURE);
-                    return;
-                case EVENT_MIMIRONS_INFERNO:
-                    SummonTowerHelpers(TOWER_OF_FLAMES);
-                    Talk(FLAME_LEVIATHAN_EMOTE_FLAME);
-                    Talk(FLAME_LEVIATHAN_SAY_TOWER_FLAME);
-                    return;
-                case EVENT_HODIRS_FURY:
-                    SummonTowerHelpers(TOWER_OF_FROST);
-                    Talk(FLAME_LEVIATHAN_EMOTE_FROST);
-                    Talk(FLAME_LEVIATHAN_SAY_TOWER_FROST);
-                    return;
-            }
-
-            if (me->isAttackReady() && !me->HasUnitState(UNIT_STATE_STUNNED))
-            {
-                if (me->IsWithinCombatRange(me->GetVictim(), 15.0f))
-                {
-                    me->CastSpell(me->GetVictim(), SPELL_BATTERING_RAM, false);
-                    me->resetAttackTimer();
                 }
+                _speakTimer = 0;
             }
+            return;
         }
 
-        void DoAction(int32 action) override
+        if (me->IsEngaged() && !IsInCombatWithPlayer())
         {
-            if (action == ACTION_DESTROYED_TURRET)
-            {
-                ++_destroyedTurretCount;
+            EnterEvadeMode(EVADE_REASON_NO_HOSTILES);
+            return;
+        }
 
-                if (_destroyedTurretCount == RAID_MODE<uint32>(2, 4))
-                {
-                    _destroyedTurretCount = 0;
-                    me->CastSpell(me, SPELL_SYSTEMS_SHUTDOWN, true);
-                }
+        if (!UpdateVictim())
+            return;
+
+        events.Update(diff);
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        switch (events.ExecuteEvent())
+        {
+            case EVENT_PURSUE:
+                Talk(FLAME_LEVIATHAN_SAY_PURSUE);
+                me->CastSpell(me, SPELL_PURSUED, false);
+                events.RescheduleEvent(EVENT_PURSUE, 31s);
+                return;
+            case EVENT_SPEED:
+                me->CastSpell(me, SPELL_GATHERING_SPEED, false);
+                events.Repeat(15s);
+                return;
+            case EVENT_MISSILE:
+                me->CastSpell(me, SPELL_MISSILE_BARRAGE, true);
+                events.Repeat(4s);
+                return;
+            case EVENT_VENT:
+                me->CastSpell(me, SPELL_FLAME_VENTS, false);
+                events.Repeat(20s);
+                return;
+            case EVENT_SOUND_BEGINNING:
+                if (_towersCount)
+                    Talk(FLAME_LEVIATHAN_SAY_HARDMODE);
+                else
+                    Talk(FLAME_LEVIATHAN_SAY_TOWER_NONE);
+                return;
+            case EVENT_THORIMS_HAMMER:
+                SummonTowerHelpers(TOWER_OF_STORMS);
+                events.Repeat(1min, 2min);
+                Talk(FLAME_LEVIATHAN_EMOTE_STORM);
+                Talk(FLAME_LEVIATHAN_SAY_TOWER_STORM);
+                return;
+            case EVENT_FREYA:
+                SummonTowerHelpers(TOWER_OF_LIFE);
+                Talk(FLAME_LEVIATHAN_EMOTE_NATURE);
+                Talk(FLAME_LEVIATHAN_SAY_TOWER_NATURE);
+                return;
+            case EVENT_MIMIRONS_INFERNO:
+                SummonTowerHelpers(TOWER_OF_FLAMES);
+                Talk(FLAME_LEVIATHAN_EMOTE_FLAME);
+                Talk(FLAME_LEVIATHAN_SAY_TOWER_FLAME);
+                return;
+            case EVENT_HODIRS_FURY:
+                SummonTowerHelpers(TOWER_OF_FROST);
+                Talk(FLAME_LEVIATHAN_EMOTE_FROST);
+                Talk(FLAME_LEVIATHAN_SAY_TOWER_FROST);
+                return;
+            case EVENT_EJECT_PLAYERS:
+                for (int8 i = 0; i < 4; ++i)
+                    if (Unit* seat = vehicle->GetPassenger(i))
+                        if (Vehicle* seatVehicle = seat->GetVehicleKit())
+                            if (Unit* player = seatVehicle->GetPassenger(SEAT_PLAYER))
+                                player->ExitVehicle();
+                return;
+        }
+
+        if (me->isAttackReady() && !me->HasUnitState(UNIT_STATE_STUNNED))
+        {
+            if (me->IsWithinCombatRange(me->GetVictim(), 15.0f))
+            {
+                me->CastSpell(me->GetVictim(), SPELL_BATTERING_RAM, false);
+                me->resetAttackTimer();
             }
         }
-    };
+    }
 };
 
-void boss_flame_leviathan::boss_flame_leviathanAI::BindPlayers()
-{
-    me->GetMap()->ToInstanceMap()->PermBindAllPlayers();
-}
-
-void boss_flame_leviathan::boss_flame_leviathanAI::RadioSay(uint8 textid)
+void boss_flame_leviathan::RadioSay(uint8 textid)
 {
     if (Creature* r = me->SummonCreature(NPC_BRANN_RADIO, me->GetPositionX() - 150, me->GetPositionY(), me->GetPositionZ(), me->GetOrientation(), TEMPSUMMON_TIMED_DESPAWN, 5000))
     {
@@ -514,13 +522,13 @@ void boss_flame_leviathan::boss_flame_leviathanAI::RadioSay(uint8 textid)
     }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::ActivateTowers()
+void boss_flame_leviathan::ActivateTowers()
 {
     _towersCount = 0;
     me->ResetLootMode();
     for (uint32 i = EVENT_TOWER_OF_LIFE_DESTROYED; i <= EVENT_TOWER_OF_FLAMES_DESTROYED; ++i)
     {
-        if (m_pInstance->GetData(i))
+        if (instance->GetData(i))
         {
             ++_towersCount;
 
@@ -548,35 +556,35 @@ void boss_flame_leviathan::boss_flame_leviathanAI::ActivateTowers()
     }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::TurnGates(bool _start, bool _death)
+void boss_flame_leviathan::TurnGates(bool _start, bool _death)
 {
-    if (!m_pInstance)
+    if (!instance)
         return;
 
     if (_start)
     {
         // first one is ALWAYS turned on, unless leviathan is beaten
         GameObject* go = nullptr;
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_LIGHTNING_WALL2))))
+        if ((go = instance->GetGameObject(DATA_LIGHTNING_WALL2)))
             go->SetGoState(GO_STATE_READY);
 
-        if (m_pInstance->GetData(TYPE_LEVIATHAN) == NOT_STARTED)
-            if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(GO_LEVIATHAN_DOORS))))
+        if (instance->GetBossState(BOSS_LEVIATHAN) == NOT_STARTED)
+            if ((go = instance->GetGameObject(DATA_LEVIATHAN_DOORS)))
                 go->SetGoState(GO_STATE_ACTIVE_ALTERNATIVE);
     }
     else
     {
         GameObject* go = nullptr;
         if (_death)
-            if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_LIGHTNING_WALL1))))
+            if ((go = instance->GetGameObject(DATA_LIGHTNING_WALL1)))
                 go->SetGoState(GO_STATE_ACTIVE);
 
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_LIGHTNING_WALL2))))
+        if ((go = instance->GetGameObject(DATA_LIGHTNING_WALL2)))
             go->SetGoState(GO_STATE_ACTIVE);
 
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(GO_LEVIATHAN_DOORS))))
+        if ((go = instance->GetGameObject(DATA_LEVIATHAN_DOORS)))
         {
-            if (m_pInstance->GetData(TYPE_LEVIATHAN) == SPECIAL || m_pInstance->GetData(TYPE_LEVIATHAN) == DONE)
+            if (instance->GetBossState(BOSS_LEVIATHAN) == SPECIAL || instance->GetBossState(BOSS_LEVIATHAN) == DONE)
                 go->SetGoState(GO_STATE_ACTIVE_ALTERNATIVE);
             else
                 go->SetGoState(GO_STATE_READY);
@@ -584,76 +592,96 @@ void boss_flame_leviathan::boss_flame_leviathanAI::TurnGates(bool _start, bool _
     }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::TurnHealStations(bool _apply)
+void boss_flame_leviathan::TurnHealStations(bool _apply)
 {
-    if (!m_pInstance)
+    if (!instance)
         return;
 
     GameObject* go = nullptr;
     if (_apply)
     {
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_REPAIR_STATION1))))
+        if ((go = instance->GetGameObject(DATA_REPAIR_STATION1)))
             go->SetLootState(GO_READY);
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_REPAIR_STATION2))))
+        if ((go = instance->GetGameObject(DATA_REPAIR_STATION2)))
             go->SetLootState(GO_READY);
     }
     else
     {
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_REPAIR_STATION1))))
+        if ((go = instance->GetGameObject(DATA_REPAIR_STATION1)))
             go->SetLootState(GO_ACTIVATED);
-        if ((go = ObjectAccessor::GetGameObject(*me, m_pInstance->GetGuidData(DATA_REPAIR_STATION2))))
+        if ((go = instance->GetGameObject(DATA_REPAIR_STATION2)))
             go->SetLootState(GO_ACTIVATED);
     }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::ScheduleEvents()
+void boss_flame_leviathan::ScheduleEvents()
 {
     events.RescheduleEvent(EVENT_MISSILE, 5s);
     events.RescheduleEvent(EVENT_VENT, 20s);
     events.RescheduleEvent(EVENT_SPEED, 15s);
-    events.RescheduleEvent(EVENT_SUMMON, 10s);
     events.RescheduleEvent(EVENT_SOUND_BEGINNING, 10s);
-    events.RescheduleEvent(EVENT_POSITION_CHECK, 5s);
 
     events.RescheduleEvent(EVENT_PURSUE, 0ms);
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::SpellHit(Unit*  /*caster*/, SpellInfo const* spellInfo)
+void boss_flame_leviathan::SpellHit(Unit*  /*caster*/, SpellInfo const* spellInfo)
 {
-    if (spellInfo->Id == SPELL_SYSTEMS_SHUTDOWN)
+    if (spellInfo->Id == SPELL_OVERLOAD_CIRCUIT)
+    {
+        ++_overloadCircuitCount;
+        if (_overloadCircuitCount == 1)
+            Talk(FLAME_LEVIATHAN_EMOTE_OVERLOAD_START);
+
+        uint8 const threshold = me->GetMap()->Is25ManRaid() ? 4 : 2;
+        if (_overloadCircuitCount >= threshold)
+        {
+            _overloadCircuitCount = 0;
+            me->CastSpell(me, SPELL_SYSTEMS_SHUTDOWN, true);
+        }
+    }
+    else if (spellInfo->Id == SPELL_SYSTEMS_SHUTDOWN)
     {
         _shutdown = true; // ACHIEVEMENT
 
-        Talk(FLAME_LEVIATHAN_EMOTE_OVERLOAD);
-        Talk(FLAME_LEVIATHAN_EMOTE_REPAIR);
         Talk(FLAME_LEVIATHAN_SAY_OVERLOAD);
+        Talk(FLAME_LEVIATHAN_EMOTE_OVERLOAD);
 
-        events.DelayEvents(21ms);
-        events.ScheduleEvent(EVENT_REINSTALL, 20ms);
+        events.ScheduleEvent(EVENT_EJECT_PLAYERS, 3s);
     }
-    else if (spellInfo->Id == 62522 /*SPELL_ELECTROSHOCK*/)
-        me->InterruptNonMeleeSpells(false);
+    else if (spellInfo->Id == SPELL_START_THE_ENGINE)
+    {
+        // Respawn turrets
+        for (uint8 i = 0; i < 4; ++i)
+            if (Unit* seat = vehicle->GetPassenger(i))
+                if (seat->IsCreature())
+                    seat->ToCreature()->AI()->EnterEvadeMode();
+
+        Talk(FLAME_LEVIATHAN_EMOTE_REACTIVATE);
+    }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::JustDied(Unit*)
+void boss_flame_leviathan::JustDied(Unit*)
 {
     // Despawn Lashers, do before summons clear
     summons.DoAction(ACTION_DESPAWN_ADDS);
     summons.DespawnAll();
 
-    if (m_pInstance)
-    {
-        m_pInstance->SetData(TYPE_LEVIATHAN, DONE);
-        m_pInstance->SetData(DATA_VEHICLE_SPAWN, VEHICLE_POS_NONE);
-    }
+    std::list<Creature*> tarPools;
+    me->GetCreatureListWithEntryInGrid(tarPools, NPC_POOL_OF_TAR, 500.0f);
+    for (Creature* creature : tarPools)
+        creature->DespawnOrUnsummon();
+
+    instance->DoRemoveAurasDueToSpellOnPlayers(SPELL_HODIRS_FURY_STUN);
+
+    instance->SetBossState(BOSS_LEVIATHAN, DONE);
+    instance->SetData(DATA_VEHICLE_SPAWN, VEHICLE_POS_NONE);
 
     Talk(FLAME_LEVIATHAN_SAY_DEATH);
 
     TurnGates(false, true);
-    BindPlayers();
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::KilledUnit(Unit* who)
+void boss_flame_leviathan::KilledUnit(Unit* who)
 {
     if (who == me->GetVictim())
         events.RescheduleEvent(EVENT_PURSUE, 0ms);
@@ -662,7 +690,7 @@ void boss_flame_leviathan::boss_flame_leviathanAI::KilledUnit(Unit* who)
         Talk(FLAME_LEVIATHAN_SAY_SLAY);
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::SummonTowerHelpers(uint8 towerId)
+void boss_flame_leviathan::SummonTowerHelpers(uint8 towerId)
 {
     if (towerId == TOWER_OF_LIFE)
     {
@@ -692,7 +720,7 @@ void boss_flame_leviathan::boss_flame_leviathanAI::SummonTowerHelpers(uint8 towe
     }
 }
 
-void boss_flame_leviathan::boss_flame_leviathanAI::SpellHitTarget(Unit* target, SpellInfo const* spell)
+void boss_flame_leviathan::SpellHitTarget(Unit* target, SpellInfo const* spell)
 {
     if (spell->Id != SPELL_PURSUED)
         return;
@@ -707,728 +735,633 @@ void boss_flame_leviathan::boss_flame_leviathanAI::SpellHitTarget(Unit* target, 
     }
 }
 
-class boss_flame_leviathan_seat : public CreatureScript
+struct boss_flame_leviathan_seat : public VehicleAI
 {
-public:
-    boss_flame_leviathan_seat() : CreatureScript("boss_flame_leviathan_seat") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    boss_flame_leviathan_seat(Creature* creature) : VehicleAI(creature), vehicle(creature->GetVehicleKit())
     {
-        return GetUlduarAI<boss_flame_leviathan_seatAI>(pCreature);
+        ASSERT(vehicle);
+        me->SetReactState(REACT_PASSIVE);
     }
 
-    struct boss_flame_leviathan_seatAI : public VehicleAI
+    Vehicle* vehicle;
+
+    // Despawn 2 seats in 10-man.
+    static constexpr uint32 DESPAWN_DELAY_10MAN = 2000;
+    bool _pending10ManDespawn;
+    uint32 _despawnCheckTimer;
+
+    void EnterEvadeMode(EvadeReason /*why*/) override
     {
-        boss_flame_leviathan_seatAI(Creature* creature) : VehicleAI(creature), vehicle(creature->GetVehicleKit())
-        {
-            ASSERT(vehicle);
-            me->SetReactState(REACT_PASSIVE);
-        }
-
-        Vehicle* vehicle;
-        uint32 _despawnTimer;
-
-        void EnterEvadeMode(EvadeReason /*why*/) override
-        {
-            vehicle->InstallAllAccessories(false);
-        }
-
-        void Reset() override
-        {
-            _despawnTimer = !me->GetMap()->Is25ManRaid();
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (_despawnTimer)
-            {
-                _despawnTimer += diff;
-                if (_despawnTimer >= 2000)
-                {
-                    _despawnTimer = 0;
-                    if (Vehicle* veh = me->GetVehicle())
-                        if (veh->GetPassenger(0) == me || veh->GetPassenger(1) == me)
-                            me->DespawnOrUnsummon(1);
-                }
-            }
-
-            VehicleAI::UpdateAI(diff);
-        }
-
-        void AttackStart(Unit*) override { }
-
-        void PassengerBoarded(Unit* who, int8 seatId, bool apply) override
-        {
-            if (!who->IsPlayer() || !me->GetVehicle())
-                return;
-
-            who->ApplySpellImmune(63847, IMMUNITY_ID, 63847, apply); // SPELL_FLAME_VENTS_TRIGGER
-            who->ApplySpellImmune(SPELL_MISSILE_BARRAGE, IMMUNITY_ID, SPELL_MISSILE_BARRAGE, apply);
-            who->ApplySpellImmune(SPELL_BATTERING_RAM, IMMUNITY_ID, SPELL_BATTERING_RAM, apply);
-
-            if (seatId == SEAT_PLAYER)
-            {
-                if (Unit* turret = me->GetVehicleKit()->GetPassenger(SEAT_TURRET))
-                {
-                    if (apply)
-                    {
-                        turret->ReplaceAllUnitFlags(UNIT_FLAG_NONE);
-                        turret->GetAI()->AttackStart(who);
-                        if (Creature* leviathan = me->GetVehicleCreatureBase())
-                            leviathan->AI()->Talk(FLAME_LEVIATHAN_SAY_PLAYER_RIDING);
-                    }
-                    else
-                    {
-                        turret->ReplaceAllUnitFlags(UNIT_FLAG_NOT_SELECTABLE);
-                        turret->SetImmuneToAll(true);
-                        if (turret->IsCreature())
-                            turret->ToCreature()->AI()->EnterEvadeMode();
-                    }
-                }
-            }
-        }
-    };
-};
-
-class boss_flame_leviathan_defense_turret : public CreatureScript
-{
-public:
-    boss_flame_leviathan_defense_turret() : CreatureScript("boss_flame_leviathan_defense_turret") { }
-
-    struct boss_flame_leviathan_defense_turretAI : public TurretAI
-    {
-        boss_flame_leviathan_defense_turretAI(Creature* creature) : TurretAI(creature)
-        {
-            _setHealth = false;
-            _instance = creature->GetInstanceScript();
-        }
-
-        InstanceScript* _instance;
-
-        bool _setHealth;
-        void DamageTaken(Unit* who, uint32& damage, DamageEffectType, SpellSchoolMask) override
-        {
-            if (!CanAIAttack(who))
-            {
-                _setHealth = true;
-                damage = 0;
-            }
-        }
-
-        void JustDied(Unit* killer) override
-        {
-            if (Player* player = killer->ToPlayer())
-                player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_GET_KILLING_BLOWS, 1, 0, me);
-
-            if (Vehicle* vehicle = me->GetVehicle())
-                if (Unit* device = vehicle->GetPassenger(SEAT_DEVICE))
-                    device->ReplaceAllUnitFlags(UNIT_FLAG_NONE); // unselectable
-
-            if (Creature* leviathan = ObjectAccessor::GetCreature(*me, _instance->GetGuidData(TYPE_LEVIATHAN)))
-                leviathan->AI()->DoAction(ACTION_DESTROYED_TURRET);
-        }
-
-        bool CanAIAttack(Unit const* who) const override
-        {
-            if (!who || !who->IsPlayer() || !who->GetVehicle() || who->GetVehicleBase()->GetEntry() != NPC_SEAT)
-                return false;
-            return true;
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (_setHealth)
-            {
-                me->SetHealth(std::min(me->GetHealth() + 1, me->GetMaxHealth()));
-                _setHealth = false;
-            }
-
-            TurretAI::UpdateAI(diff);
-        }
-
-        void KilledUnit(Unit* who) override
-        {
-            if (Player* plr = who->ToPlayer()) // make sure that there's no death player on the seat.
-                if (plr->GetVehicle())
-                    plr->ExitVehicle();
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return GetUlduarAI<boss_flame_leviathan_defense_turretAI>(creature);
-    }
-};
-
-class boss_flame_leviathan_overload_device : public CreatureScript
-{
-public:
-    boss_flame_leviathan_overload_device() : CreatureScript("boss_flame_leviathan_overload_device") { }
-
-    struct boss_flame_leviathan_overload_deviceAI : public NullCreatureAI
-    {
-        boss_flame_leviathan_overload_deviceAI(Creature* creature) : NullCreatureAI(creature)
-        {
-        }
-
-        void OnSpellClick(Unit* /*clicker*/, bool& result) override
-        {
-            if (!result)
-                return;
-
-            if (me->GetVehicle())
-            {
-                me->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
-                me->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
-
-                if (Unit* player = me->GetVehicle()->GetPassenger(SEAT_PLAYER))
-                {
-                    me->GetVehicleBase()->CastSpell(player, SPELL_SMOKE_TRAIL, true);
-                    player->ExitVehicle();
-                }
-            }
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return GetUlduarAI<boss_flame_leviathan_overload_deviceAI>(creature);
-    }
-};
-
-class npc_freya_ward : public CreatureScript
-{
-public:
-    npc_freya_ward() : CreatureScript("npc_freya_ward") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_freya_wardAI>(pCreature);
+        vehicle->InstallAllAccessories(false);
     }
 
-    struct npc_freya_wardAI : public NullCreatureAI
+    void Reset() override
     {
-        npc_freya_wardAI(Creature* c) : NullCreatureAI(c), summons(c)
-        {
-        }
-
-        SummonList summons;
-        uint32 _castTimer;
-        bool _summoned;
-
-        void Reset() override
-        {
-            _summoned = false;
-            _castTimer = 25000;
-            summons.DespawnAll();
-            if (Creature* cr = me->FindNearestCreature(NPC_FREYA_WARD_TARGET, 60.0f, true))
-                if (Aura* aur = cr->AddAura(SPELL_FREYA_DUMMY_GREEN, cr))
-                {
-                    aur->SetMaxDuration(-1);
-                    aur->SetDuration(-1);
-                }
-        }
-
-        void JustSummoned(Creature* cr) override
-        {
-            _summoned = true;
-            summons.Summon(cr);
-        }
-
-        void SummonedCreatureDespawn(Creature* cr) override { summons.Despawn(cr); }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (_summoned)
-            {
-                for (SummonList::const_iterator itr = summons.begin(); itr != summons.end();)
-                {
-                    Creature* summon = ObjectAccessor::GetCreature(*me, *itr);
-                    ++itr;
-                    if (summon)
-                    {
-                        summon->ToTempSummon()->SetTempSummonType(TEMPSUMMON_MANUAL_DESPAWN);
-                        if (Unit* target = summon->SelectNearestTarget(200.0f))
-                            summon->AI()->AttackStart(target);
-                    }
-                }
-                _summoned = false;
-            }
-
-            _castTimer += diff;
-            if (_castTimer >= 29 * IN_MILLISECONDS)
-            {
-                if (Creature* cr = me->FindNearestCreature(NPC_FREYA_WARD_TARGET, 60.0f, true))
-                {
-                    me->CastSpell(cr, SPELL_FREYA_WARD, false);
-                    me->CastSpell(cr, 62947 /*SPELL_FREYA_WARD_SECOND_SUMMON*/, false);
-                }
-
-                _castTimer = 0;
-            }
-        }
-
-        void DoAction(int32 param) override
-        {
-            if (param == ACTION_DESPAWN_ADDS)
-                summons.DespawnAll();
-        }
-    };
-};
-
-class npc_hodirs_fury : public CreatureScript
-{
-public:
-    npc_hodirs_fury() : CreatureScript("npc_hodirs_fury") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_hodirs_furyAI>(pCreature);
+        _pending10ManDespawn = !me->GetMap()->Is25ManRaid();
+        _despawnCheckTimer = 0;
     }
 
-    struct npc_hodirs_furyAI : public NullCreatureAI
+    void UpdateAI(uint32 diff) override
     {
-        npc_hodirs_furyAI(Creature* c) : NullCreatureAI(c)
+        if (_pending10ManDespawn)
         {
-        }
-
-        uint32 _timeToHit;
-        uint32 _switchTargetTimer;
-
-        void Reset() override
-        {
-            _timeToHit = 0;
-            _switchTargetTimer = 30000;
-            me->SetWalk(true);
-
-            if (Aura* aur = me->AddAura(SPELL_FREYA_DUMMY_BLUE, me))
+            _despawnCheckTimer += diff;
+            if (_despawnCheckTimer >= DESPAWN_DELAY_10MAN)
             {
-                aur->SetMaxDuration(-1);
-                aur->SetDuration(-1);
+                _pending10ManDespawn = false;
+                if (Vehicle* parentVehicle = me->GetVehicle())
+                    if (parentVehicle->GetPassenger(0) == me || parentVehicle->GetPassenger(1) == me)
+                        me->DespawnOrUnsummon(1ms);
             }
         }
 
-        void MovementInform(uint32 type, uint32  /*param*/) override
+        VehicleAI::UpdateAI(diff);
+    }
+
+    void AttackStart(Unit*) override { }
+
+    static bool ActivateTurret(Unit* seat, Unit* rider)
+    {
+        Vehicle* seatVehicle = seat->GetVehicleKit();
+        Unit* turretSeatUnit = seatVehicle ? seatVehicle->GetPassenger(SEAT_TURRET) : nullptr;
+        Creature* turret = turretSeatUnit ? turretSeatUnit->ToCreature() : nullptr;
+        if (!turret)
+            return false;
+
+        turret->RemoveUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+        turret->AI()->AttackStart(rider);
+        return true;
+    }
+
+    // In 25m, the rider activates a pair of seats out of the four. In 10m, the rider activates both seats out of the two.
+    bool ActivateTurrets(Unit* rider)
+    {
+        bool activated = ActivateTurret(me, rider);
+
+        if (Vehicle* leviathanVehicle = me->GetVehicle())
         {
-            if (type == FOLLOW_MOTION_TYPE && !_timeToHit)
-            {
-                _timeToHit = 1;
-                _switchTargetTimer = 0;
-                me->SetControlled(true, UNIT_STATE_STUNNED);
-            }
+            int8 const partnerSeatId = static_cast<int8>(me->GetTransSeat() ^ (me->GetMap()->Is25ManRaid() ? 2 : 1));
+            if (Unit* partnerSeat = leviathanVehicle->GetPassenger(partnerSeatId))
+                if (partnerSeat->GetEntry() == NPC_SEAT && ActivateTurret(partnerSeat, rider))
+                    activated = true;
         }
 
-        void UpdateAI(uint32 diff) override
+        return activated;
+    }
+
+    void PassengerBoarded(Unit* who, int8 seatId, bool apply) override
+    {
+        if (!who->IsPlayer())
+            return;
+
+        who->ApplySpellImmune(63847, IMMUNITY_ID, 63847, apply); // SPELL_FLAME_VENTS_TRIGGER
+        who->ApplySpellImmune(SPELL_MISSILE_BARRAGE, IMMUNITY_ID, SPELL_MISSILE_BARRAGE, apply);
+        who->ApplySpellImmune(SPELL_BATTERING_RAM, IMMUNITY_ID, SPELL_BATTERING_RAM, apply);
+        // 10yd ground-level AoE that cannot reach the seats ~15yd up on the boss' back
+        who->ApplySpellImmune(SPELL_HODIRS_FURY_STUN, IMMUNITY_ID, SPELL_HODIRS_FURY_STUN, apply);
+        who->ApplySpellImmune(SPELL_MIMIRONS_INFERNO_DAMAGE, IMMUNITY_ID, SPELL_MIMIRONS_INFERNO_DAMAGE, apply);
+
+        if (!me->GetVehicleKit())
+            return;
+
+        if (seatId == SEAT_PLAYER)
         {
-            if (_timeToHit)
+            if (!apply)
+                who->CastSpell(who, SPELL_SMOKE_TRAIL, true);
+            else if (ActivateTurrets(who))
             {
-                _timeToHit += diff;
-                if (_timeToHit >= 5000)
+                if (Creature* leviathan = me->GetVehicleCreatureBase())
                 {
-                    if (Creature* cr = me->SummonCreature(NPC_HODIRS_FURY, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40, 0, TEMPSUMMON_TIMED_DESPAWN, 10000))
-                        cr->CastSpell(me, SPELL_HODIRS_FURY, true);
-
-                    _switchTargetTimer = 25000; // Switch target soon
-                    _timeToHit = 0;
+                    leviathan->AI()->Talk(FLAME_LEVIATHAN_SAY_PLAYER_RIDING);
+                    leviathan->SetInCombatWithZone();
                 }
-                return;
             }
-
-            _switchTargetTimer += diff;
-            if (_switchTargetTimer >= 30000)
+            if (Unit* device = me->GetVehicleKit()->GetPassenger(SEAT_DEVICE))
             {
-                if (Unit* target = me->SelectNearbyTarget(nullptr, 200.0f))
-                {
-                    if (target->GetVehicleBase() && target->GetVehicleBase()->GetEntry() == NPC_SEAT)
-                    {
-                        _switchTargetTimer = 20000;
-                        return;
-                    }
-                    me->SetControlled(false, UNIT_STATE_STUNNED);
-                    me->GetMotionMaster()->MoveFollow(target, 0.0f, 0.0f);
-                    _switchTargetTimer = 0;
-                }
+                if (apply)
+                    device->SetNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
                 else
-                    _switchTargetTimer = 25000;
+                    device->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
             }
+
         }
-    };
+    }
 };
 
-class npc_mimirons_inferno : public CreatureScript
+struct boss_flame_leviathan_defense_turret : public TurretAI
 {
-public:
-    npc_mimirons_inferno() : CreatureScript("npc_mimirons_inferno") { }
-
-    CreatureAI* GetAI(Creature* creature) const override
+    boss_flame_leviathan_defense_turret(Creature* creature) : TurretAI(creature)
     {
-        return GetUlduarAI<npc_mimirons_infernoAI>(creature);
+        _setHealth = false;
+        _instance = creature->GetInstanceScript();
     }
 
-    struct npc_mimirons_infernoAI : public npc_escortAI
+    InstanceScript* _instance;
+
+    bool _setHealth;
+    void DamageTaken(Unit* who, uint32& damage, DamageEffectType, SpellSchoolMask) override
     {
-        npc_mimirons_infernoAI(Creature* creature) : npc_escortAI(creature), summons(me)
+        if (!CanAIAttack(who))
         {
-            me->SetReactState(REACT_PASSIVE);
-        }
-
-        SummonList summons;
-        uint32 _spellTimer;
-        uint32 _recastTimer;
-
-        void AttackStart(Unit*) override { }
-        void MoveInLineOfSight(Unit*) override { }
-        void WaypointReached(uint32 /*waypointId*/) override { }
-
-        void DoAction(int32 param) override
-        {
-            if (param == ACTION_DESPAWN_ADDS)
-                summons.DespawnAll();
-        }
-
-        void Reset() override
-        {
-            summons.DespawnAll();
-            _spellTimer = 0;
-            Start(false, false, ObjectGuid::Empty, nullptr, false, true);
-            if (Aura* aur = me->AddAura(SPELL_FREYA_DUMMY_YELLOW, me))
-            {
-                aur->SetMaxDuration(-1);
-                aur->SetDuration(-1);
-            }
-        }
-
-        void JustSummoned(Creature* cr) override { summons.Summon(cr); }
-        void SummonedCreatureDespawn(Creature* cr)  override { summons.Despawn(cr); }
-
-        void UpdateAI(uint32 diff) override
-        {
-            npc_escortAI::UpdateAI(diff);
-
-            _spellTimer += diff;
-            if (_spellTimer >= 2000)
-            {
-                if (Creature* cr = me->SummonCreature(NPC_MIMIRONS_INFERNO, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40.0f, 0.0f, TEMPSUMMON_TIMED_DESPAWN, 30000))
-                    cr->CastSpell(me, SPELL_MIMIRONS_INFERNO, true);
-
-                _spellTimer = 0;
-            }
-        }
-    };
-};
-
-class npc_thorims_hammer : public CreatureScript
-{
-public:
-    npc_thorims_hammer() : CreatureScript("npc_thorims_hammer") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_thorims_hammerAI>(pCreature);
-    }
-
-    struct npc_thorims_hammerAI : public NullCreatureAI
-    {
-        npc_thorims_hammerAI(Creature* c) : NullCreatureAI(c)
-        {
-        }
-
-        uint32 _beamTimer;
-        uint32 _finishTime;
-        uint32 _removeTimer;
-
-        void Reset() override
-        {
-            _finishTime = 5000 + rand() % 15000;
-            _beamTimer = 1;
-            _removeTimer = 0;
-            me->CastSpell(me, SPELL_FREYA_DUMMY_BLUE, true);
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (_beamTimer)
-            {
-                _beamTimer += diff;
-                if (_beamTimer >= _finishTime)
-                {
-                    if (Creature* cr = me->SummonCreature(NPC_THORIM_HAMMER, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40, 0, TEMPSUMMON_TIMED_DESPAWN, 5000))
-                        cr->CastSpell(me, SPELL_THORIMS_HAMMER, false);
-
-                    _beamTimer = 0;
-                    _removeTimer = 1;
-                    me->DespawnOrUnsummon(5 * IN_MILLISECONDS);
-                }
-            }
-            if (_removeTimer)
-            {
-                _removeTimer += diff;
-                if (_removeTimer >= 3 * IN_MILLISECONDS)
-                {
-                    _removeTimer = 0;
-                    me->RemoveAura(SPELL_FREYA_DUMMY_BLUE);
-                }
-            }
-        }
-    };
-};
-
-class npc_pool_of_tar : public CreatureScript
-{
-public:
-    npc_pool_of_tar() : CreatureScript("npc_pool_of_tar") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_pool_of_tarAI>(pCreature);
-    }
-
-    struct npc_pool_of_tarAI : public NullCreatureAI
-    {
-        npc_pool_of_tarAI(Creature* c) : NullCreatureAI(c)
-        {
-        }
-
-        void DamageTaken(Unit*, uint32& damage, DamageEffectType, SpellSchoolMask) override
-        {
+            _setHealth = true;
             damage = 0;
         }
-
-        void SpellHit(Unit*  /*caster*/, SpellInfo const* spellInfo) override
-        {
-            if (spellInfo->SchoolMask & SPELL_SCHOOL_MASK_FIRE && !me->HasAura(SPELL_BLAZE))
-                me->CastSpell(me, SPELL_BLAZE, true);
-        }
-    };
-};
-
-class npc_brann_radio : public CreatureScript
-{
-public:
-    npc_brann_radio() : CreatureScript("npc_brann_radio") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
-    {
-        return GetUlduarAI<npc_brann_radioAI>(pCreature);
     }
 
-    struct npc_brann_radioAI : public NullCreatureAI
+    void JustEnteredCombat(Unit* /*who*/) override
     {
-        npc_brann_radioAI(Creature* c) : NullCreatureAI(c)
+        if (Unit* seat = me->GetVehicleBase())
+            if (Creature* leviathan = seat->GetVehicleCreatureBase())
+                leviathan->SetInCombatWithZone();
+    }
+
+    void EnterEvadeMode(EvadeReason why = EVADE_REASON_OTHER) override
+    {
+        TurretAI::EnterEvadeMode(why);
+        // Seated turrets never move home, which is the only thing that clears the evade state.
+        // Because of this, we need to manually clear it ourselves.
+        me->ClearUnitState(UNIT_STATE_EVADE);
+    }
+
+    void JustDied(Unit* killer) override
+    {
+        if (Player* player = killer->ToPlayer())
+            player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_GET_KILLING_BLOWS, 1, 0, me);
+
+        if (Vehicle* seatVehicle = me->GetVehicle())
+            if (Unit* device = seatVehicle->GetPassenger(SEAT_DEVICE))
+                device->CastSpell(device, SPELL_OVERLOAD_CIRCUIT, true);
+    }
+
+    bool CanAIAttack(Unit const* who) const override
+    {
+        if (!who || !who->IsPlayer() || !who->GetVehicle() || who->GetVehicleBase()->GetEntry() != NPC_SEAT)
+            return false;
+        return true;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_setHealth)
         {
-            _lock = (me->GetInstanceScript() && me->GetInstanceScript()->GetData(TYPE_LEVIATHAN) > NOT_STARTED);
-            _helpLock = _lock;
+            me->SetHealth(std::min(me->GetHealth() + 1, me->GetMaxHealth()));
+            _setHealth = false;
         }
 
-        bool _lock;
-        bool _helpLock;
+        TurretAI::UpdateAI(diff);
+    }
 
-        void Reset() override
+    void KilledUnit(Unit* who) override
+    {
+        if (Player* plr = who->ToPlayer()) // make sure that there's no death player on the seat.
+            if (plr->GetVehicle())
+                plr->ExitVehicle();
+    }
+};
+
+struct boss_flame_leviathan_overload_device : public NullCreatureAI
+{
+    boss_flame_leviathan_overload_device(Creature* creature) : NullCreatureAI(creature)
+    {
+    }
+
+    void OnSpellClick(Unit* /*clicker*/, bool& result) override
+    {
+        if (!result)
+            return;
+
+        if (me->GetVehicle())
         {
-            me->SetReactState(REACT_AGGRESSIVE);
+            me->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+            me->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+
+            if (Unit* player = me->GetVehicle()->GetPassenger(SEAT_PLAYER))
+                player->ExitVehicle();
         }
+    }
+};
 
-        void MoveInLineOfSight(Unit* who) override
-        {
-            if (!_lock)
+struct npc_freya_ward : public NullCreatureAI
+{
+    npc_freya_ward(Creature* c) : NullCreatureAI(c), summons(c)
+    {
+    }
+
+    SummonList summons;
+    bool _summonWardOfLife;
+
+    void Reset() override
+    {
+        summons.DespawnAll();
+        _summonWardOfLife = false;
+        if (Creature* cr = me->FindNearestCreature(NPC_FREYA_WARD_TARGET, 60.0f, true))
+            if (Aura* aur = cr->AddAura(SPELL_FREYA_DUMMY_GREEN, cr))
             {
-                if (!who->IsPlayer() && !who->IsVehicle())
+                aur->SetMaxDuration(-1);
+                aur->SetDuration(-1);
+            }
+
+        // sniffed: first cast +1.6s, landing +5.3s after the ward spawns
+        events.Reset();
+        events.ScheduleEvent(EVENT_FREYA_WARD_WAVE, 1600ms);
+    }
+
+    void JustSummoned(Creature* summon) override
+    {
+        // 62907 always summons it, so a failed roll is undone on landing
+        if (summon->GetEntry() == NPC_WARD_OF_LIFE && !_summonWardOfLife)
+        {
+            summon->DespawnOrUnsummon();
+            return;
+        }
+
+        summons.Summon(summon);
+    }
+
+    void SummonedCreatureDespawn(Creature* cr) override { summons.Despawn(cr); }
+
+    void SummonWave()
+    {
+        Creature* reticle = me->FindNearestCreature(NPC_FREYA_WARD_TARGET, 60.0f, true);
+        if (!reticle)
+            return;
+
+        // sniffed: 8 of 48 beams brought one
+        _summonWardOfLife = urand(0, 5) == 0;
+
+        DoCast(reticle, SPELL_FREYA_WARD);
+        for (uint8 i = 0; i < FREYA_WARD_LASHERS_PER_WAVE; ++i)
+            DoCast(reticle, SPELL_FREYA_WARD_SECOND_SUMMON, true);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        events.Update(diff);
+        if (events.ExecuteEvent() == EVENT_FREYA_WARD_WAVE)
+        {
+            SummonWave();
+            // sniffed: 32.4s between casts
+            events.Repeat(32400ms);
+        }
+    }
+
+    void DoAction(int32 param) override
+    {
+        if (param == ACTION_DESPAWN_ADDS)
+            summons.DespawnAll();
+    }
+};
+
+struct npc_freya_ward_summon : public ScriptedAI
+{
+    npc_freya_ward_summon(Creature* creature) : ScriptedAI(creature) { }
+
+    void Reset() override
+    {
+        events.Reset();
+        me->SetCorpseDelay(5);
+    }
+
+    void IsSummonedBy(WorldObject* /*summoner*/) override
+    {
+        // A failed ward is unsummoned by its summoner before this runs.
+        if (!me->IsInWorld())
+            return;
+
+        // Deferred a tick on purpose: Spell::EffectSummonType re-applies the summon spell's own
+        // duration (10s for the lashers, 3s for the wards) once the summon call returns, which
+        // would overwrite anything this hook sets.
+        me->m_Events.AddEventAtOffset([this]()
+        {
+            me->ToTempSummon()->SetTempSummonType(TEMPSUMMON_MANUAL_DESPAWN);
+        }, 1ms);
+
+        DoZoneInCombat();
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        events.ScheduleEvent(EVENT_LASH, 2s);
+    }
+
+    // Thrown players sit on a seat NPC nested in Leviathan's vehicle; vehicles behind the closed gate are out of reach
+    bool CanAIAttack(Unit const* who) const override
+    {
+        for (Unit const* base = who->GetVehicleBase(); base; base = base->GetVehicleBase())
+            if (base->GetEntry() == NPC_LEVIATHAN)
+                return false;
+
+        return me->IsWithinLOSInMap(who);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        events.Update(diff);
+        if (events.ExecuteEvent() == EVENT_LASH)
+        {
+            DoCastVictim(SPELL_LASH);
+            events.Repeat(2s);
+        }
+
+        DoMeleeAttackIfReady();
+    }
+};
+
+struct npc_hodirs_fury : public NullCreatureAI
+{
+    npc_hodirs_fury(Creature* c) : NullCreatureAI(c)
+    {
+    }
+
+    uint32 _timeToHit;
+    uint32 _switchTargetTimer;
+
+    void Reset() override
+    {
+        _timeToHit = 0;
+        _switchTargetTimer = 30000;
+        me->SetWalk(true);
+
+        if (Aura* aur = me->AddAura(SPELL_FREYA_DUMMY_BLUE, me))
+        {
+            aur->SetMaxDuration(-1);
+            aur->SetDuration(-1);
+        }
+    }
+
+    void MovementInform(uint32 type, uint32  /*param*/) override
+    {
+        if (type == FOLLOW_MOTION_TYPE && !_timeToHit)
+        {
+            _timeToHit = 1;
+            _switchTargetTimer = 0;
+            me->SetControlled(true, UNIT_STATE_STUNNED);
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_timeToHit)
+        {
+            _timeToHit += diff;
+            if (_timeToHit >= 5000)
+            {
+                if (Creature* cr = me->SummonCreature(NPC_HODIRS_FURY, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40, 0, TEMPSUMMON_TIMED_DESPAWN, 10000))
+                    cr->CastSpell(me, SPELL_HODIRS_FURY, true);
+
+                _switchTargetTimer = 25000; // Switch target soon
+                _timeToHit = 0;
+            }
+            return;
+        }
+
+        _switchTargetTimer += diff;
+        if (_switchTargetTimer >= 30000)
+        {
+            if (Unit* target = me->SelectNearbyTarget(nullptr, 200.0f))
+            {
+                if (target->GetVehicleBase() && target->GetVehicleBase()->GetEntry() == NPC_SEAT)
+                {
+                    _switchTargetTimer = 20000;
                     return;
-
-                // MIMIRON
-                else if (me->GetDistance2d(-81.9207f, 111.432f) < 5.0f)
-                {
-                    if (me->GetDistance2d(who) <= 60.0f && who->GetPositionZ() > 430.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_TOWER_MIMIRON);
-                        _lock = true;
-                    }
                 }
-                // FREYA
-                else if (me->GetDistance2d(-221.475f, -271.087f) < 5.0f)
-                {
-                    if (me->GetDistance2d(who) <= 60.0f && who->GetPositionZ() < 380.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_TOWER_FREYA);
-                        _lock = true;
-                    }
-                }
-                // STATIONS
-                else if (me->GetDistance2d(73.8978f, -29.3306f) < 5.0f)
-                {
-                    if (me->GetDistance2d(who) <= 40.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_STATIONS);
-                        _lock = true;
-                    }
-                }
-                // HODIR
-                else if (me->GetDistance2d(68.7679f, -325.026f) < 5.0f)
-                {
-                    if (me->GetDistance2d(who) <= 40.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_TOWER_HODIR);
-                        _lock = true;
-                    }
-                }
-                // THORIM
-                else if (me->GetDistance2d(174.442f, 345.679f) < 5.0f)
-                {
-                    if (me->GetDistance2d(who) <= 60.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_TOWER_THORIM);
-                        _lock = true;
-                    }
-                }
-                // COME A BIT CLOSER
-                else if (me->GetDistance2d(-508.898f, -32.9631f) < 5.0f)
-                {
-                    if (who->GetPositionX() >= -480.0f)
-                    {
-                        Talk(BRANN_RADIO_SAY_GENERATORS);
-                        _lock = true;
-                    }
-                }
+                me->SetControlled(false, UNIT_STATE_STUNNED);
+                me->GetMotionMaster()->MoveFollow(target, 0.0f, 0.0f);
+                _switchTargetTimer = 0;
             }
+            else
+                _switchTargetTimer = 25000;
         }
-    };
+    }
 };
 
-class npc_storm_beacon_spawn : public CreatureScript
+struct npc_mimirons_inferno : public npc_escortAI
 {
-public:
-    npc_storm_beacon_spawn() : CreatureScript("npc_storm_beacon_spawn") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    npc_mimirons_inferno(Creature* creature) : npc_escortAI(creature), summons(me)
     {
-        return GetUlduarAI<npc_storm_beacon_spawnAI>(pCreature);
+        me->SetReactState(REACT_PASSIVE);
     }
 
-    struct npc_storm_beacon_spawnAI : public NullCreatureAI
+    SummonList summons;
+    uint32 _spellTimer;
+    uint32 _recastTimer;
+
+    void AttackStart(Unit*) override { }
+    void MoveInLineOfSight(Unit*) override { }
+    using CreatureAI::WaypointReached;
+    void WaypointReached(uint32 /*waypointId*/) override { }
+
+    void DoAction(int32 param) override
     {
-        npc_storm_beacon_spawnAI(Creature* c) : NullCreatureAI(c)
-        {
-            _amount = 0;
-            _checkTimer = 0;
-        }
+        if (param == ACTION_DESPAWN_ADDS)
+            summons.DespawnAll();
+    }
 
-        uint8 _amount;
-        uint32 _checkTimer;
-
-        void UpdateAI(uint32 diff) override
+    void Reset() override
+    {
+        summons.DespawnAll();
+        _spellTimer = 0;
+        me->SetWalk(true);
+        Start(false, ObjectGuid::Empty, nullptr, false, true);
+        if (Aura* aur = me->AddAura(SPELL_FREYA_DUMMY_YELLOW, me))
         {
-            if (_amount < 40)
-            {
-                _checkTimer += diff;
-                if (_checkTimer >= 4000)
-                {
-                    _checkTimer = 0;
-                    if (Unit* target = me->SelectNearbyTarget(nullptr, 80.0f))
-                    {
-                        ++_amount;
-                        if (Creature* cr = me->SummonCreature(NPC_DEFENDER_GENERATED, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 4, me->GetOrientation(), TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, 900000))
-                            cr->AI()->AttackStart(target);
-                    }
-                }
-            }
+            aur->SetMaxDuration(-1);
+            aur->SetDuration(-1);
         }
-    };
+    }
+
+    void JustSummoned(Creature* cr) override { summons.Summon(cr); }
+    void SummonedCreatureDespawn(Creature* cr)  override { summons.Despawn(cr); }
+
+    void UpdateAI(uint32 diff) override
+    {
+        npc_escortAI::UpdateAI(diff);
+
+        _spellTimer += diff;
+        if (_spellTimer >= 2000)
+        {
+            if (Creature* cr = me->SummonCreature(NPC_MIMIRONS_INFERNO, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40.0f, 0.0f, TEMPSUMMON_TIMED_DESPAWN, 30000))
+                cr->CastSpell(me, SPELL_MIMIRONS_INFERNO, true);
+
+            _spellTimer = 0;
+        }
+    }
 };
 
-class boss_flame_leviathan_safety_container : public CreatureScript
+struct npc_thorims_hammer : public NullCreatureAI
 {
-public:
-    boss_flame_leviathan_safety_container() : CreatureScript("boss_flame_leviathan_safety_container") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    npc_thorims_hammer(Creature* c) : NullCreatureAI(c)
     {
-        return GetUlduarAI<boss_flame_leviathan_safety_containerAI>(pCreature);
     }
 
-    struct boss_flame_leviathan_safety_containerAI : public NullCreatureAI
+    uint32 _beamTimer;
+    uint32 _finishTime;
+    uint32 _removeTimer;
+
+    void Reset() override
     {
-        boss_flame_leviathan_safety_containerAI(Creature* c) : NullCreatureAI(c)
-        {
-            _allowTimer = 0;
-        }
+        _finishTime = 5000 + rand() % 15000;
+        _beamTimer = 1;
+        _removeTimer = 0;
+        me->CastSpell(me, SPELL_FREYA_DUMMY_BLUE, true);
+    }
 
-        uint32 _allowTimer;
-
-        void MovementInform(uint32  /*type*/, uint32 id) override
+    void UpdateAI(uint32 diff) override
+    {
+        if (_beamTimer)
         {
-            if (id == me->GetEntry())
+            _beamTimer += diff;
+            if (_beamTimer >= _finishTime)
             {
-                if (Creature* liquid = me->SummonCreature(NPC_LIQUID, *me))
-                {
-                    liquid->CastSpell(liquid, SPELL_LIQUID_PYRITE, true);
-                    liquid->CastSpell(liquid, SPELL_DUST_CLOUD_IMPACT, true);
-                }
+                if (Creature* cr = me->SummonCreature(NPC_THORIM_HAMMER, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 40, 0, TEMPSUMMON_TIMED_DESPAWN, 5000))
+                    cr->CastSpell(me, SPELL_THORIMS_HAMMER, false);
 
-                me->DespawnOrUnsummon(1);
+                _beamTimer = 0;
+                _removeTimer = 1;
+                me->DespawnOrUnsummon(5s);
             }
         }
-
-        void UpdateAI(uint32 diff) override
+        if (_removeTimer)
         {
-            _allowTimer += diff;
-            if (_allowTimer >= 5000 && !me->GetVehicle() && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+            _removeTimer += diff;
+            if (_removeTimer >= 3 * IN_MILLISECONDS)
             {
-                float x, y, z;
-                me->GetPosition(x, y, z);
-                z = me->GetMapHeight(x, y, z);
-                me->GetMotionMaster()->MovePoint(me->GetEntry(), x, y, z);
-                me->SetPosition(x, y, z, 0);
+                _removeTimer = 0;
+                me->RemoveAura(SPELL_FREYA_DUMMY_BLUE);
             }
         }
-    };
+    }
 };
 
-class npc_mechanolift : public CreatureScript
+struct npc_pool_of_tar : public NullCreatureAI
 {
-public:
-    npc_mechanolift() : CreatureScript("npc_mechanolift") { }
-
-    CreatureAI* GetAI(Creature* pCreature) const override
+    npc_pool_of_tar(Creature* c) : NullCreatureAI(c)
     {
-        return GetUlduarAI<npc_mechanoliftAI>(pCreature);
     }
 
-    struct npc_mechanoliftAI : public NullCreatureAI
+    void DamageTaken(Unit*, uint32& damage, DamageEffectType, SpellSchoolMask) override
     {
-        npc_mechanoliftAI(Creature* c) : NullCreatureAI(c)
-        {
-            me->SetSpeed(MOVE_RUN, rand_norm() + 0.5f);
-        }
+        damage = 0;
+    }
 
-        int32 _startTimer;
-        uint32 _evadeTimer;
+    void SpellHit(Unit*  /*caster*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->SchoolMask & SPELL_SCHOOL_MASK_FIRE && !me->HasAura(SPELL_BLAZE))
+            me->CastSpell(me, SPELL_BLAZE, true);
+    }
+};
 
-        void Reset() override
-        {
-            _startTimer = urand(1, 5000);
-            _evadeTimer = 0;
-        }
+struct npc_storm_beacon_spawn : public NullCreatureAI
+{
+    npc_storm_beacon_spawn(Creature* c) : NullCreatureAI(c)
+    {
+        _amount = 0;
+        _checkTimer = 0;
+    }
 
-        void UpdateAI(uint32 diff) override
+    uint8 _amount;
+    uint32 _checkTimer;
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_amount < 40)
         {
-            if (_startTimer)
+            _checkTimer += diff;
+            if (_checkTimer >= 4000)
             {
-                _startTimer -= diff;
-                if (_startTimer <= 0)
+                _checkTimer = 0;
+                if (Unit* target = me->SelectNearestTarget(80.0f))
                 {
-                    me->GetMotionMaster()->MovePath(3000000 + urand(0, 11), true);
-                    _startTimer = 0;
+                    ++_amount;
+                    if (Creature* cr = me->SummonCreature(NPC_DEFENDER_GENERATED, me->GetPositionX(), me->GetPositionY(), me->GetPositionZ() + 4, me->GetOrientation(), TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, 900000))
+                        cr->AI()->AttackStart(target);
                 }
             }
-
-            _evadeTimer += diff;
-            if (_evadeTimer >= 10000)
-            {
-                _EnterEvadeMode();
-                _evadeTimer = 0;
-            }
         }
-    };
+    }
+};
+
+struct boss_flame_leviathan_safety_container : public NullCreatureAI
+{
+    boss_flame_leviathan_safety_container(Creature* c) : NullCreatureAI(c)
+    {
+        _allowTimer = 0;
+    }
+
+    uint32 _allowTimer;
+
+    void MovementInform(uint32  /*type*/, uint32 id) override
+    {
+        if (id == me->GetEntry())
+        {
+            if (Creature* liquid = me->SummonCreature(NPC_LIQUID, *me, TEMPSUMMON_TIMED_DESPAWN, 180 * IN_MILLISECONDS))
+            {
+                liquid->CastSpell(liquid, SPELL_LIQUID_PYRITE, true);
+                liquid->CastSpell(liquid, SPELL_DUST_CLOUD_IMPACT, true);
+            }
+
+            me->DespawnOrUnsummon(1ms);
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        _allowTimer += diff;
+        if (_allowTimer >= 5000 && !me->GetVehicle() && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+        {
+            float x, y, z;
+            me->GetPosition(x, y, z);
+            z = me->GetMapHeight(x, y, z);
+            me->GetMotionMaster()->MovePoint(me->GetEntry(), x, y, z);
+            me->SetPosition(x, y, z, 0);
+        }
+    }
+};
+
+enum SalvagedChopper
+{
+    SPELL_GRAB_PYRITE                   = 67372,
+    SPELL_EJECT_PASSENGER               = 67393,
+
+    // The chopper's only other seat, carrying either a player or a grabbed pyrite crate.
+    SEAT_CHOPPER_PASSENGER              = 1,
+};
+
+struct npc_salvaged_chopper : public VehicleAI
+{
+    npc_salvaged_chopper(Creature* creature) : VehicleAI(creature) { }
+
+    // While the rear seat is taken, the "Grab Pyrite" button becomes "Eject Passenger".
+    void PassengerBoarded(Unit* /*who*/, int8 seatId, bool apply) override
+    {
+        if (seatId != SEAT_CHOPPER_PASSENGER)
+            return;
+
+        if (apply)
+            SwapActionButton(SPELL_GRAB_PYRITE, SPELL_EJECT_PASSENGER);
+        else
+            SwapActionButton(SPELL_EJECT_PASSENGER, SPELL_GRAB_PYRITE);
+    }
+
+private:
+    void SwapActionButton(uint32 from, uint32 to)
+    {
+        bool swapped = false;
+        for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
+            if (me->m_spells[i] == from)
+            {
+                me->m_spells[i] = to;
+                swapped = true;
+            }
+
+        // Resend the vehicle action bar, otherwise the driver keeps seeing the old button.
+        if (swapped)
+            if (Player* driver = me->GetCharmerOrOwnerPlayerOrPlayerItself())
+                driver->VehicleSpellInitialize();
+    }
 };
 
 class go_ulduar_tower : public GameObjectScript
@@ -1526,7 +1459,7 @@ class spell_auto_repair : public SpellScript
 
         // Achievement
         if (InstanceScript* instance = vehicle->GetBase()->GetInstanceScript())
-            instance->SetData(DATA_UNBROKEN_ACHIEVEMENT, 0);
+            instance->StorePersistentData(PERSISTENT_DATA_UNBROKEN_FAIL, 1);
     }
 
     void Register() override
@@ -1542,7 +1475,7 @@ class spell_systems_shutdown_aura : public AuraScript
 
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_GATHERING_SPEED });
+        return ValidateSpellInfo({ SPELL_GATHERING_SPEED, SPELL_OVERLOAD_CIRCUIT, SPELL_START_THE_ENGINE });
     }
 
     void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
@@ -1553,6 +1486,7 @@ class spell_systems_shutdown_aura : public AuraScript
 
         owner->SetControlled(true, UNIT_STATE_STUNNED);
         owner->RemoveAurasDueToSpell(SPELL_GATHERING_SPEED);
+        owner->RemoveAurasDueToSpell(SPELL_OVERLOAD_CIRCUIT);
         if (Vehicle* vehicle = owner->GetVehicleKit())
             if (Unit* cannon = vehicle->GetPassenger(SEAT_CANNON))
                 cannon->GetAI()->DoAction(ACTION_DELAY_CANNON);
@@ -1565,6 +1499,7 @@ class spell_systems_shutdown_aura : public AuraScript
             return;
 
         owner->SetControlled(false, UNIT_STATE_STUNNED);
+        owner->CastSpell(owner, SPELL_START_THE_ENGINE, true);
     }
 
     void Register() override
@@ -1581,7 +1516,7 @@ public:
 
     bool operator()(WorldObject* target) const
     {
-        //! No players, only vehicles (todo: check if blizzlike)
+        //! No players, only vehicles. Pursue is never cast on players.
         Creature* creatureTarget = target->ToCreature();
         if (!creatureTarget)
             return true;
@@ -1616,12 +1551,7 @@ class spell_pursue : public SpellScript
     void FilterTargets(std::list<WorldObject*>& targets)
     {
         targets.remove_if(FlameLeviathanPursuedTargetSelector());
-        if (targets.empty())
-        {
-            if (Creature* caster = GetCaster()->ToCreature())
-                caster->AI()->EnterEvadeMode();
-        }
-        else
+        if (!targets.empty())
         {
             //! In the end, only one target should be selected
             WorldObject* _target = Acore::Containers::SelectRandomContainerElement(targets);
@@ -1650,59 +1580,153 @@ class spell_pursue : public SpellScript
     }
 };
 
+static bool IsLeviathanSeatAvailable(Unit const* seat)
+{
+    Vehicle* seatVehicle = seat->GetEntry() == NPC_SEAT ? seat->GetVehicleKit() : nullptr;
+    if (!seatVehicle || seatVehicle->GetPassenger(SEAT_PLAYER))
+        return false;
+
+    Unit* device = seatVehicle->GetPassenger(SEAT_DEVICE);
+    return device && !device->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+}
+
 class spell_vehicle_throw_passenger : public SpellScript
 {
     PrepareSpellScript(spell_vehicle_throw_passenger);
 
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HOOKSHOT_AURA });
+    }
+
     void HandleScript()
     {
-        Spell* baseSpell = GetSpell();
-        SpellCastTargets targets = baseSpell->m_targets;
-        if (Vehicle* vehicle = GetCaster()->GetVehicleKit())
-            if (Unit* passenger = vehicle->GetPassenger(3))
+        Vehicle* vehicle = GetCaster()->GetVehicleKit();
+        Unit* passenger = vehicle ? vehicle->GetPassenger(3) : nullptr;
+        if (!vehicle || !passenger)
+            return;
+
+        // Find nearest unoccupied Flame Leviathan seat near trajectory destination
+        Position const* dst = GetExplTargetDest();
+        if (!dst)
+            return;
+
+        constexpr float SEARCH_RADIUS = 99.0f;
+
+        std::list<WorldObject*> targetList;
+        Acore::WorldObjectSpellAreaTargetCheck check(SEARCH_RADIUS, dst, GetCaster(), GetCaster(), GetSpellInfo(), TARGET_CHECK_DEFAULT, nullptr);
+        Acore::WorldObjectListSearcher searcher(GetCaster(), targetList, check);
+        Cell::VisitObjects(GetCaster(), searcher, SEARCH_RADIUS);
+
+        Unit* seatTarget = nullptr;
+        float minDist = SEARCH_RADIUS * SEARCH_RADIUS;
+
+        for (WorldObject* obj : targetList)
+        {
+            Unit* unit = obj->ToUnit();
+            if (!unit || !IsLeviathanSeatAvailable(unit))
+                continue;
+
+            float dist = unit->GetExactDistSq(dst);
+            if (dist < minDist)
             {
-                // use 99 because it is 3d search
-                std::list<WorldObject*> targetList;
-                Acore::WorldObjectSpellAreaTargetCheck check(99, GetExplTargetDest(), GetCaster(), GetCaster(), GetSpellInfo(), TARGET_CHECK_DEFAULT, nullptr);
-                Acore::WorldObjectListSearcher<Acore::WorldObjectSpellAreaTargetCheck> searcher(GetCaster(), targetList, check);
-                Cell::VisitAllObjects(GetCaster(), searcher, 99.0f);
-                float minDist = 99 * 99;
-                Unit* target = nullptr;
-                for (std::list<WorldObject*>::iterator itr = targetList.begin(); itr != targetList.end(); ++itr)
-                {
-                    if (Unit* unit = (*itr)->ToUnit())
-                        if (unit->GetEntry() == NPC_SEAT)
-                            if (Vehicle* seat = unit->GetVehicleKit())
-                                if (!seat->GetPassenger(0))
-                                    if (Unit* device = seat->GetPassenger(2))
-                                        if (!device->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
-                                        {
-                                            float dist = unit->GetExactDistSq(targets.GetDstPos());
-                                            if (dist < minDist)
-                                            {
-                                                minDist = dist;
-                                                target = unit;
-                                            }
-                                        }
-                }
-                if (target && target->IsWithinDist2d(targets.GetDstPos(), GetSpellInfo()->Effects[EFFECT_0].CalcRadius() * 2)) // now we use *2 because the location of the seat is not correct
-                {
-                    passenger->ExitVehicle();
-                    passenger->EnterVehicle(target, 0);
-                }
-                else
-                {
-                    passenger->ExitVehicle();
-                    float x, y, z;
-                    targets.GetDstPos()->GetPosition(x, y, z);
-                    passenger->GetMotionMaster()->MoveJump(x, y, z, targets.GetSpeedXY(), targets.GetSpeedZ());
-                }
+                minDist = dist;
+                seatTarget = unit;
             }
+        }
+
+        // Launch passenger toward destination
+        float x, y, z;
+        dst->GetPosition(x, y, z);
+        passenger->ExitVehicle();
+        passenger->GetMotionMaster()->MoveJump(x, y, z, GetSpell()->m_targets.GetSpeedXY(), GetSpell()->m_targets.GetSpeedZ());
+
+        if (seatTarget && seatTarget->IsWithinDist2d(dst, GetSpellInfo()->Effects[EFFECT_0].CalcRadius() * 2)) // now we use *2 because the location of the seat is not correct
+            passenger->CastCustomSpell(SPELL_HOOKSHOT_AURA, SPELLVALUE_AURA_DURATION, 5000, passenger, true);
     }
 
     void Register() override
     {
         AfterCast += SpellCastFn(spell_vehicle_throw_passenger::HandleScript);
+    }
+};
+
+class spell_hookshot : public SpellScript
+{
+    PrepareSpellScript(spell_hookshot);
+
+    // Restrict target selection to the nearest seat whose player seat is free.
+    Creature* SelectAvailableSeat()
+    {
+        Unit* caster = GetCaster();
+        std::list<Creature*> seats;
+        caster->GetCreatureListWithEntryInGrid(seats, NPC_SEAT, GetSpellInfo()->GetMaxRange());
+
+        Creature* nearestSeat = nullptr;
+        float nearestDist = 0.0f;
+        for (Creature* seat : seats)
+        {
+            if (!IsLeviathanSeatAvailable(seat))
+                continue;
+
+            float dist = caster->GetExactDistSq(seat);
+            if (!nearestSeat || dist < nearestDist)
+            {
+                nearestSeat = seat;
+                nearestDist = dist;
+            }
+        }
+
+        return nearestSeat;
+    }
+
+    SpellCastResult CheckCast()
+    {
+        return SelectAvailableSeat() ? SPELL_CAST_OK : SPELL_FAILED_DONT_REPORT;
+    }
+
+    void SelectSeat(WorldObject*& target)
+    {
+        target = SelectAvailableSeat();
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_hookshot::CheckCast);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_hookshot::SelectSeat, EFFECT_0, TARGET_UNIT_NEARBY_ENTRY);
+    }
+};
+
+// 62336 Hookshot Aura
+class spell_hookshot_aura : public AuraScript
+{
+    PrepareAuraScript(spell_hookshot_aura);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HOOKSHOT });
+    }
+
+    void OnPeriodic(AuraEffect const* aurEff)
+    {
+        Unit* owner = GetUnitOwner();
+        if (!owner)
+            return;
+
+        if (owner->GetVehicle())
+        {
+            owner->RemoveAurasDueToSpell(SPELL_HOOKSHOT);
+            owner->RemoveAurasDueToSpell(SPELL_HOOKSHOT_AURA);
+            return;
+        }
+
+        PreventDefaultAction();
+        owner->CastSpell(owner, GetSpellInfo()->Effects[aurEff->GetEffIndex()].TriggerSpell, true);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_hookshot_aura::OnPeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
     }
 };
 
@@ -1737,52 +1761,45 @@ class spell_vehicle_grab_pyrite : public SpellScript
 
     void HandleScript(SpellEffIndex  /*effIndex*/)
     {
-        if (Unit* target = GetHitUnit())
-            if (Unit* seat = GetCaster()->GetVehicleBase())
+        Unit* target = GetHitUnit();
+        if (!target)
+            return;
+
+        // The grabbing vehicle: the demolisher's mechanic seat, or the chopper itself. The caster is its
+        // controlling player, who may have switched seats while the crate spell was in flight.
+        Unit* seat = GetOriginalCaster();
+        if (!seat)
+            return;
+
+        if (Vehicle* vehicle = seat->GetVehicleKit())
+            if (Unit* passenger = vehicle->GetPassenger(1))
             {
-                if (Vehicle* vehicle = seat->GetVehicleKit())
-                    if (Unit* pyrite = vehicle->GetPassenger(1))
-                        pyrite->ExitVehicle();
+                // On the chopper the rear seat may carry a player; never eject them to grab.
+                if (passenger->IsPlayer())
+                    return;
 
-                if (Unit* parent = seat->GetVehicleBase())
-                {
-                    GetCaster()->CastSpell(parent, SPELL_ADD_PYRITE, true);
-                    target->CastSpell(seat, GetEffectValue());
-
-                    if (target->IsCreature())
-                        target->ToCreature()->DespawnOrUnsummon(1300);
-                }
+                passenger->ExitVehicle();
             }
+
+        if (Unit* parent = seat->GetVehicleBase())
+        {
+            // Demolisher: the seat is mounted on a parent vehicle that the pyrite fuels.
+            GetCaster()->CastSpell(parent, SPELL_ADD_PYRITE, true);
+            target->CastSpell(seat, GetEffectValue());
+
+            if (target->IsCreature())
+                target->ToCreature()->DespawnOrUnsummon(1300ms);
+        }
+        else
+        {
+            // Chopper: load the crate into the rear seat so it can be ferried to other vehicles.
+            target->CastSpell(seat, GetEffectValue());
+        }
     }
 
     void Register() override
     {
         OnEffectHitTarget += SpellEffectFn(spell_vehicle_grab_pyrite::HandleScript, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
-    }
-};
-
-class spell_vehicle_circuit_overload_aura : public AuraScript
-{
-    PrepareAuraScript(spell_vehicle_circuit_overload_aura);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_SYSTEMS_SHUTDOWN });
-    }
-
-    void OnPeriodic(AuraEffect const*  /*aurEff*/)
-    {
-        if (Unit* target = GetTarget())
-            if (int(target->GetAppliedAuras().count(SPELL_OVERLOAD_CIRCUIT)) >= (target->GetMap()->Is25ManRaid() ? 4 : 2))
-            {
-                target->CastSpell(target, SPELL_SYSTEMS_SHUTDOWN, true);
-                target->RemoveAurasDueToSpell(SPELL_OVERLOAD_CIRCUIT);
-            }
-    }
-
-    void Register() override
-    {
-        OnEffectPeriodic += AuraEffectPeriodicFn(spell_vehicle_circuit_overload_aura::OnPeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
     }
 };
 
@@ -2007,34 +2024,33 @@ class achievement_flame_leviathan_unbroken : public AchievementCriteriaScript
 public:
     achievement_flame_leviathan_unbroken() : AchievementCriteriaScript("achievement_flame_leviathan_unbroken") {}
 
-    bool OnCheck(Player* player, Unit*, uint32 /*criteria_id*/) override
+    bool OnCheck(Player* source, Unit* /*target*/, uint32 /*criteria_id*/) override
     {
-        if (player->GetInstanceScript())
-            if (player->GetInstanceScript()->GetData(DATA_UNBROKEN_ACHIEVEMENT))
-                return true;
-        return false;
+        InstanceScript* instance = source->GetInstanceScript();
+        return instance
+            && !instance->GetPersistentData(PERSISTENT_DATA_UNBROKEN_FAIL);
     }
 };
 
 void AddSC_boss_flame_leviathan()
 {
-    new boss_flame_leviathan();
-    new boss_flame_leviathan_seat();
-    new boss_flame_leviathan_defense_turret();
-    new boss_flame_leviathan_overload_device();
-    new npc_pool_of_tar();
+    RegisterUlduarCreatureAI(boss_flame_leviathan);
+    RegisterUlduarCreatureAI(boss_flame_leviathan_seat);
+    RegisterUlduarCreatureAI(boss_flame_leviathan_defense_turret);
+    RegisterUlduarCreatureAI(boss_flame_leviathan_overload_device);
+    RegisterUlduarCreatureAI(npc_pool_of_tar);
 
     // Hard Mode
-    new npc_freya_ward();
-    new npc_thorims_hammer();
-    new npc_mimirons_inferno();
-    new npc_hodirs_fury();
+    RegisterUlduarCreatureAI(npc_freya_ward);
+    RegisterUlduarCreatureAI(npc_freya_ward_summon);
+    RegisterUlduarCreatureAI(npc_thorims_hammer);
+    RegisterUlduarCreatureAI(npc_mimirons_inferno);
+    RegisterUlduarCreatureAI(npc_hodirs_fury);
 
     // Helpers
-    new npc_brann_radio();
-    new npc_storm_beacon_spawn();
-    new boss_flame_leviathan_safety_container();
-    new npc_mechanolift();
+    RegisterUlduarCreatureAI(npc_storm_beacon_spawn);
+    RegisterUlduarCreatureAI(boss_flame_leviathan_safety_container);
+    RegisterUlduarCreatureAI(npc_salvaged_chopper);
 
     // GOs
     new go_ulduar_tower();
@@ -2045,9 +2061,10 @@ void AddSC_boss_flame_leviathan()
     RegisterSpellScript(spell_systems_shutdown_aura);
     RegisterSpellScript(spell_pursue);
     RegisterSpellScript(spell_vehicle_throw_passenger);
+    RegisterSpellScript(spell_hookshot);
+    RegisterSpellScript(spell_hookshot_aura);
     RegisterSpellScript(spell_tar_blaze_aura);
     RegisterSpellScript(spell_vehicle_grab_pyrite);
-    RegisterSpellScript(spell_vehicle_circuit_overload_aura);
     RegisterSpellScript(spell_orbital_supports_aura);
     RegisterSpellScript(spell_thorims_hammer);
     RegisterSpellScript(spell_transitus_shield_beam_aura);

@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -26,7 +26,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-void AddScripts() {}
+inline void AddScripts() {}
 
 class WorldMock: public IWorld
 {
@@ -49,9 +49,12 @@ public:
     MOCK_METHOD(void, LoadConfigSettings, (bool reload), ());
     MOCK_METHOD(bool, IsShuttingDown, (), (const));
     MOCK_METHOD(uint32, GetShutDownTimeLeft, (), (const));
-    MOCK_METHOD(void, ShutdownServ, (uint32 time, uint32 options, uint8 exitcode, const std::string& reason), ());
+    MOCK_METHOD(void, ShutdownServ, (uint32 time, uint32 options, uint8 exitcode, std::string const& reason), ());
     MOCK_METHOD(void, ShutdownCancel, ());
-    MOCK_METHOD(void, ShutdownMsg, (bool show, Player* player, const std::string& reason), ());
+    MOCK_METHOD(void, ShutdownMsg, (bool show, Player* player, std::string const& reason), ());
+    MOCK_METHOD(void, SaveSessionEnd, (bool finished), ());
+    MOCK_METHOD(Optional<PreviousSessionInfo> const&, GetPreviousSessionInfo, (), (const));
+    MOCK_METHOD(uint32, GetLifetimeMaxPlayerCount, (), (const));
     MOCK_METHOD(void, Update, (uint32 diff), ());
     MOCK_METHOD(void, setRate, (ServerConfigs index, float value), ());
     MOCK_METHOD(float, getRate, (ServerConfigs index), (const));
@@ -85,6 +88,7 @@ public:
     MOCK_METHOD(std::string const&, GetRealmName, (), (const));
     MOCK_METHOD(void, SetRealmName, (std::string name), ());
     MOCK_METHOD(void, RemoveOldCorpses, ());
+    MOCK_METHOD(void, ReloadRBAC, ());
 };
 #pragma GCC diagnostic pop
 

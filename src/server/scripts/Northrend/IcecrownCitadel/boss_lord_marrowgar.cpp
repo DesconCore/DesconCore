@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -68,6 +68,16 @@ enum Events
     EVENT_BONE_STORM_MOVE,
     EVENT_END_BONE_STORM,
     EVENT_ENRAGE,
+};
+
+enum Actions
+{
+    ACTION_CLEAR_SPIKE_IMMUNITIES = 1,
+};
+
+enum MiscData
+{
+    DATA_SPIKE_IMMUNE = 1,
 };
 
 uint32 const boneSpikeSummonId[3] = {69062, 72669, 72670};
@@ -136,15 +146,26 @@ public:
         instance->SetBossState(DATA_LORD_MARROWGAR, IN_PROGRESS);
     }
 
-    void SpellHitTarget(Unit* target, SpellInfo const* spell) override
+    void SetGUID(ObjectGuid const& guid, int32 id) override
     {
-        if (target && (spell->Id == 69055 || spell->Id == 70814)) // Bone Slice (Saber Lash)
-            for (uint8 i = 0; i < 3; ++i)
-                if (!_lastBoneSliceTargets[i])
-                {
-                    _lastBoneSliceTargets[i] = target->GetGUID();
-                    break;
-                }
+        if (id != DATA_SPIKE_IMMUNE)
+            return;
+
+        for (ObjectGuid& immuneGuid : _lastBoneSliceTargets)
+            if (!immuneGuid)
+            {
+                immuneGuid = guid;
+                break;
+            }
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action != ACTION_CLEAR_SPIKE_IMMUNITIES)
+            return;
+
+        for (ObjectGuid& immuneGuid : _lastBoneSliceTargets)
+            immuneGuid.Clear();
     }
 
     ObjectGuid GetGUID(int32 id) const override
@@ -206,8 +227,8 @@ public:
                     if (Aura* pStorm = me->GetAura(SPELL_BONE_STORM))
                         pStorm->SetDuration(int32(_boneStormDuration));
                     events.ScheduleEvent(EVENT_BONE_STORM_MOVE, 0ms);
-                    events.ScheduleEvent(EVENT_END_BONE_STORM, _boneStormDuration + 1);
-                }
+                    events.ScheduleEvent(EVENT_END_BONE_STORM, Milliseconds(_boneStormDuration + 1));
+            }
                 break;
             case EVENT_BONE_STORM_MOVE:
                 {
@@ -217,16 +238,21 @@ public:
                         break;
                     }
                     events.Repeat(5s);
-                    Unit* unit = SelectTarget(SelectTargetMethod::Random, 0, BoneStormMoveTargetSelector(me));
-                    if (!unit)
+                    std::list<Unit*> targets;
+                    SelectTargetList(targets, Is25ManRaid() ? 2 : 1, SelectTargetMethod::MaxDistance, 0, BoneStormMoveTargetSelector(me));
+
+                    Unit* unit = nullptr;
+                    if (!targets.empty())
+                        unit = targets.size() == 1 ? targets.front() : Acore::Containers::SelectRandomContainerElement(targets);
+                    else if ((unit = SelectTarget(SelectTargetMethod::MaxThreat, 0, 175.0f, true)))
                     {
-                        if ((unit = SelectTarget(SelectTargetMethod::MaxThreat, 0, 175.0f, true)))
-                            if (unit->GetPositionX() > -337.0f)
-                            {
-                                EnterEvadeMode();
-                                return;
-                            }
+                        if (unit->GetPositionX() > -337.0f)
+                        {
+                            EnterEvadeMode();
+                            return;
+                        }
                     }
+
                     if (unit)
                         me->GetMotionMaster()->MoveCharge(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), 25.0f, 1337);
                     break;
@@ -253,12 +279,6 @@ public:
 
         if (_boneSlice && !me->GetCurrentSpell(CURRENT_MELEE_SPELL))
             DoCastVictim(SPELL_BONE_SLICE);
-
-        if (_boneSlice && me->isAttackReady() && me->GetVictim() && !me->HasUnitState(UNIT_STATE_CASTING) && me->IsWithinMeleeRange(me->GetVictim()))
-        {
-            for (uint8 i = 0; i < 3; ++i)
-                _lastBoneSliceTargets[i].Clear();
-        }
 
         DoMeleeAttackIfReady();
     }
@@ -397,7 +417,7 @@ public:
                     trapped->NearTeleportTo(exitPos.GetPositionX(), exitPos.GetPositionY(), exitPos.GetPositionZ(), exitPos.GetOrientation(), false);
                 }
 
-            me->DespawnOrUnsummon(1);
+            me->DespawnOrUnsummon(1ms);
         }
 
         void JustDied(Unit* /*killer*/) override
@@ -429,7 +449,7 @@ public:
                 summonerUnit->SetPetGUID(petGUID);
                 summonerUnit->GetMotionMaster()->Clear();
                 summonerUnit->StopMoving();
-                events.ScheduleEvent(1, 8000);
+                events.ScheduleEvent(1, 8s);
                 hasTrappedUnit = true;
             }
         }
@@ -451,13 +471,13 @@ public:
                 }
                 else
                 {
-                    me->DespawnOrUnsummon(1);
+                    me->DespawnOrUnsummon(1ms);
                     return;
                 }
             }
             else
             {
-                me->DespawnOrUnsummon(1);
+                me->DespawnOrUnsummon(1ms);
                 return;
             }
 
@@ -517,6 +537,22 @@ class spell_marrowgar_coldflame : public SpellScript
     {
         OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_marrowgar_coldflame::SelectTarget, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
         OnEffectHitTarget += SpellEffectFn(spell_marrowgar_coldflame::HandleScriptEffect, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
+
+// 69146, 70823, 70824, 70825 - Coldflame (Damage)
+class spell_marrowgar_coldflame_damage : public AuraScript
+{
+    PrepareAuraScript(spell_marrowgar_coldflame_damage);
+
+    bool CanBeAppliedOn(Unit* target)
+    {
+        return !target->HasAura(SPELL_IMPALED);
+    }
+
+    void Register() override
+    {
+        DoCheckAreaTarget += AuraCheckAreaTargetFn(spell_marrowgar_coldflame_damage::CanBeAppliedOn);
     }
 };
 
@@ -625,7 +661,12 @@ class spell_marrowgar_bone_slice : public SpellScript
     bool Load() override
     {
         _targetCount = 0;
-        return true;
+        return GetCaster()->IsCreature() && GetCaster()->ToCreature()->IsAIEnabled;
+    }
+
+    void ClearSpikeImmunities()
+    {
+        GetCaster()->GetAI()->DoAction(ACTION_CLEAR_SPIKE_IMMUNITIES);
     }
 
     void CountTargets(std::list<WorldObject*>& targets)
@@ -635,6 +676,8 @@ class spell_marrowgar_bone_slice : public SpellScript
 
     void SplitDamage()
     {
+        GetCaster()->GetAI()->SetGUID(GetHitUnit()->GetGUID(), DATA_SPIKE_IMMUNE);
+
         if (!_targetCount)
             return; // This spell can miss all targets
 
@@ -643,6 +686,7 @@ class spell_marrowgar_bone_slice : public SpellScript
 
     void Register() override
     {
+        BeforeCast += SpellCastFn(spell_marrowgar_bone_slice::ClearSpikeImmunities);
         OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_marrowgar_bone_slice::CountTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
         OnHit += SpellHitFn(spell_marrowgar_bone_slice::SplitDamage);
     }
@@ -658,6 +702,7 @@ void AddSC_boss_lord_marrowgar()
     new npc_bone_spike();
     RegisterSpellScript(spell_marrowgar_coldflame);
     RegisterSpellScript(spell_marrowgar_coldflame_bonestorm);
+    RegisterSpellScript(spell_marrowgar_coldflame_damage);
     RegisterSpellScript(spell_marrowgar_bone_spike_graveyard);
     RegisterSpellScript(spell_marrowgar_bone_storm);
     RegisterSpellScript(spell_marrowgar_bone_slice);

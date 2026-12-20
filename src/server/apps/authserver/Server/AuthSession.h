@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -54,28 +54,31 @@ struct AccountInfo
     bool IsLockedToIP = false;
     std::string LockCountry;
     std::string LastIP;
+    uint32 Flags;
     uint32 FailedLogins = 0;
     bool IsBanned = false;
     bool IsPermanentlyBanned = false;
     AccountTypes SecurityLevel = SEC_PLAYER;
 };
 
-class AuthSession : public Socket<AuthSession>
+class AuthSession final : public Socket<AuthSession>
 {
     typedef Socket<AuthSession> AuthSocket;
 
 public:
+    static constexpr uint32 DEFAULT_PRE_AUTH_TIMEOUT = 60;
+
     static std::unordered_map<uint8, AuthHandler> InitHandlers();
 
-    AuthSession(tcp::socket&& socket);
+    AuthSession(IoContextTcpSocket&& socket);
 
     void Start() override;
-    bool Update() override;
+    bool Update() final;
 
     void SendPacket(ByteBuffer& packet);
 
 protected:
-    void ReadHandler() override;
+    SocketReadCallbackResult ReadHandler() final;
 
 private:
     bool HandleLogonChallenge();
@@ -90,6 +93,8 @@ private:
     void RealmListCallback(PreparedQueryResult result);
 
     bool VerifyVersion(uint8 const* a, int32 aLength, Acore::Crypto::SHA1::Digest const& versionProof, bool isReconnect);
+
+    [[nodiscard]] bool IsAuthed() const { return _status == STATUS_AUTHED || _status == STATUS_WAITING_FOR_REALM_LIST; }
 
     Optional<Acore::Crypto::SRP6> _srp6;
     SessionKey _sessionKey = {};

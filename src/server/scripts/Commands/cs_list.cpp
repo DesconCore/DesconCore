@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -21,13 +21,25 @@
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "GameObject.h"
+#include "GameTime.h"
 #include "Language.h"
 #include "MapMgr.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "SpellAuraEffects.h"
 
 using namespace Acore::ChatCommands;
+
+// Spawns of that `id`, and spawns that can roll the entry from their own list or their spawn group's
+static std::string SpawnsOfEntryWhere(SpawnObjectType type, uint32 entry)
+{
+    return Acore::StringFormat("id = {0} "
+        "OR guid IN (SELECT spawnId FROM spawn_entry WHERE spawnType = {1} AND entry = {0}) "
+        "OR guid IN (SELECT g.spawnId FROM spawn_group g JOIN spawn_group_entry e "
+        "ON e.groupId = g.groupId AND e.spawnType = g.spawnType WHERE g.spawnType = {1} AND e.entry = {0})",
+        entry, uint32(type));
+}
 
 class list_commandscript : public CommandScript
 {
@@ -38,17 +50,18 @@ public:
     {
         static ChatCommandTable listAurasCommandTable =
         {
-            { "",         HandleListAllAurasCommand,    SEC_MODERATOR, Console::No  },
-            { "id",       HandleListAurasByIdCommand,   SEC_MODERATOR, Console::No  },
-            { "name",     HandleListAurasByNameCommand, SEC_MODERATOR, Console::No  },
+            { "",         HandleListAllAurasCommand,    rbac::RBAC_PERM_COMMAND_LIST_AURAS, Console::No  },
+            { "id",       HandleListAurasByIdCommand,   rbac::RBAC_PERM_COMMAND_LIST_AURAS, Console::No  },
+            { "name",     HandleListAurasByNameCommand, rbac::RBAC_PERM_COMMAND_LIST_AURAS, Console::No  },
         };
 
         static ChatCommandTable listCommandTable =
         {
-            { "creature", HandleListCreatureCommand,    SEC_MODERATOR, Console::Yes },
-            { "item",     HandleListItemCommand,        SEC_MODERATOR, Console::Yes },
-            { "object",   HandleListObjectCommand,      SEC_MODERATOR, Console::Yes },
+            { "creature", HandleListCreatureCommand,    rbac::RBAC_PERM_COMMAND_LIST_CREATURE, Console::Yes },
+            { "item",     HandleListItemCommand,        rbac::RBAC_PERM_COMMAND_LIST_ITEM,     Console::Yes },
+            { "object",   HandleListObjectCommand,      rbac::RBAC_PERM_COMMAND_LIST_OBJECT,   Console::Yes },
             { "auras",    listAurasCommandTable },
+            { "respawns", HandleListRespawnsCommand,    rbac::RBAC_PERM_COMMAND_LIST_RESPAWNS, Console::Yes },
         };
         static ChatCommandTable commandTable =
         {
@@ -74,19 +87,23 @@ public:
         QueryResult result;
 
         uint32 creatureCount = 0;
-        result = WorldDatabase.Query("SELECT COUNT(guid) FROM creature WHERE id1='{}' OR id2='{}' OR id3='{}'", uint32(creatureId), uint32(creatureId), uint32(creatureId));
+        std::string const where = SpawnsOfEntryWhere(SPAWN_TYPE_CREATURE, uint32(creatureId));
+
+        result = WorldDatabase.Query("SELECT COUNT(guid) FROM creature WHERE {}", where);
         if (result)
             creatureCount = (*result)[0].Get<uint64>();
 
         if (handler->GetSession())
         {
             Player* player = handler->GetSession()->GetPlayer();
-            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map, (POW(position_x - '{}', 2) + POW(position_y - '{}', 2) + POW(position_z - '{}', 2)) AS order_ FROM creature WHERE id1='{}' OR id2='{}' OR id3='{}' ORDER BY order_ ASC LIMIT {}",
-                                          player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), uint32(creatureId), uint32(creatureId), uint32(creatureId), count);
+            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map, "
+                "(POW(position_x - '{}', 2) + POW(position_y - '{}', 2) + POW(position_z - '{}', 2)) AS order_ "
+                "FROM creature WHERE {} ORDER BY order_ ASC LIMIT {}",
+                player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), where, count);
         }
         else
-            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map FROM creature WHERE id1='{}' OR id2='{}' OR id3='{}' LIMIT {}",
-                                          uint32(creatureId), uint32(creatureId), uint32(creatureId), count);
+            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map FROM creature "
+                "WHERE {} LIMIT {}", where, count);
 
         if (result)
         {
@@ -359,19 +376,23 @@ public:
         QueryResult result;
 
         uint32 objectCount = 0;
-        result = WorldDatabase.Query("SELECT COUNT(guid) FROM gameobject WHERE id='{}'", uint32(gameObjectId));
+        std::string const where = SpawnsOfEntryWhere(SPAWN_TYPE_GAMEOBJECT, uint32(gameObjectId));
+
+        result = WorldDatabase.Query("SELECT COUNT(guid) FROM gameobject WHERE {}", where);
         if (result)
             objectCount = (*result)[0].Get<uint64>();
 
         if (handler->GetSession())
         {
             Player* player = handler->GetSession()->GetPlayer();
-            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map, id, (POW(position_x - '{}', 2) + POW(position_y - '{}', 2) + POW(position_z - '{}', 2)) AS order_ FROM gameobject WHERE id = '{}' ORDER BY order_ ASC LIMIT {}",
-                                          player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), uint32(gameObjectId), count);
+            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map, "
+                "(POW(position_x - '{}', 2) + POW(position_y - '{}', 2) + POW(position_z - '{}', 2)) AS order_ "
+                "FROM gameobject WHERE {} ORDER BY order_ ASC LIMIT {}",
+                player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(), where, count);
         }
         else
-            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map, id FROM gameobject WHERE id = '{}' LIMIT {}",
-                                          uint32(gameObjectId), count);
+            result = WorldDatabase.Query("SELECT guid, position_x, position_y, position_z, map FROM gameobject "
+                "WHERE {} LIMIT {}", where, count);
 
         if (result)
         {
@@ -383,7 +404,6 @@ public:
                 float y                     = fields[2].Get<float>();
                 float z                     = fields[3].Get<float>();
                 uint16 mapId                = fields[4].Get<uint16>();
-                uint32 entry                = fields[5].Get<uint32>();
                 bool liveFound = false;
 
                 // Get map (only support base map from console)
@@ -402,7 +422,9 @@ public:
                         for (std::unordered_multimap<uint32, GameObject*>::const_iterator itr = goBounds.first; itr != goBounds.second;)
                         {
                             if (handler->GetSession())
-                                handler->PSendSysMessage(LANG_GO_LIST_CHAT, guid, entry, guid, gInfo->name, x, y, z, mapId, itr->second->GetGUID().ToString(), itr->second->isSpawned() ? "*" : " ");
+                                handler->PSendSysMessage(LANG_GO_LIST_CHAT, guid, gInfo->entry, guid, gInfo->name,
+                                    x, y, z, mapId, itr->second->GetGUID().ToString(),
+                                    itr->second->isSpawned() ? "*" : " ");
                             else
                                 handler->PSendSysMessage(LANG_GO_LIST_CONSOLE, guid, gInfo->name, x, y, z, mapId, itr->second->GetGUID().ToString(), itr->second->isSpawned() ? "*" : " ");
                             ++itr;
@@ -414,7 +436,8 @@ public:
                 if (!liveFound)
                 {
                     if (handler->GetSession())
-                        handler->PSendSysMessage(LANG_GO_LIST_CHAT, guid, entry, guid, gInfo->name, x, y, z, mapId, "", "");
+                        handler->PSendSysMessage(LANG_GO_LIST_CHAT, guid, gInfo->entry, guid, gInfo->name, x, y, z,
+                            mapId, "", "");
                     else
                         handler->PSendSysMessage(LANG_GO_LIST_CONSOLE, guid, gInfo->name, x, y, z, mapId, "", "");
                 }
@@ -513,6 +536,80 @@ public:
         {
             std::string name = spellInfo->SpellName[locale];
             return Utf8FitTo(name, namePart);
+        }
+
+        return true;
+    }
+
+    static bool HandleListRespawnsCommand(ChatHandler* handler, Optional<uint32> firstArg, Optional<uint32> secondArg, Optional<uint32> thirdArg)
+    {
+        Map* map = nullptr;
+        Optional<uint32> entryFilter;
+
+        if (handler->GetSession())
+        {
+            // In-game: first arg = entryId (optional), use player's current map
+            map = handler->GetSession()->GetPlayer()->GetMap();
+            entryFilter = firstArg;
+        }
+        else
+        {
+            // Console: first arg = mapId (required), second = instanceId, third = entryId
+            if (!firstArg)
+            {
+                handler->SendSysMessage(LANG_LIST_RESPAWNS_NO_MAP);
+                return false;
+            }
+            map = sMapMgr->FindMap(*firstArg, secondArg.value_or(0));
+            entryFilter = thirdArg;
+        }
+
+        if (!map)
+        {
+            handler->PSendSysMessage(LANG_RESPAWN_GUID_MAP_NOT_LOADED, firstArg.value_or(0));
+            return false;
+        }
+
+        uint32 count = 0;
+        time_t now = GameTime::GetGameTime().count();
+
+        handler->PSendSysMessage(LANG_LIST_RESPAWNS_CREATURE_HEADER, map->GetId(), map->GetInstanceId());
+        for (auto const& pair : map->GetCreatureRespawnTimes())
+        {
+            CreatureData const* data = sObjectMgr->GetCreatureData(pair.first);
+            if (!data || (entryFilter && data->id != *entryFilter))
+                continue;
+
+            CreatureTemplate const* cTemplate = sObjectMgr->GetCreatureTemplate(data->id);
+            std::string name = cTemplate ? cTemplate->Name : "Unknown";
+            time_t remaining = pair.second > now ? pair.second - now : 0;
+            handler->PSendSysMessage(LANG_LIST_RESPAWNS_CREATURE_ENTRY, pair.first, name, data->id, remaining);
+            ++count;
+            if (count >= 50)
+            {
+                handler->SendSysMessage(LANG_LIST_RESPAWNS_LIMIT);
+                break;
+            }
+        }
+
+        count = 0;
+        handler->SendSysMessage(LANG_LIST_RESPAWNS_GO_HEADER);
+        for (auto const& pair : map->GetGORespawnTimes())
+        {
+            GameObjectData const* data = sObjectMgr->GetGameObjectData(pair.first);
+            if (!data || (entryFilter && data->id != *entryFilter))
+                continue;
+
+            GameObjectTemplate const* goTemplate = sObjectMgr->GetGameObjectTemplate(data->id);
+            std::string name = goTemplate ? goTemplate->name : "Unknown";
+            time_t remaining = pair.second > now ? pair.second - now : 0;
+            handler->PSendSysMessage(LANG_LIST_RESPAWNS_GO_ENTRY, pair.first, name, data->id, remaining);
+            ++count;
+            if (count >= 50)
+            {
+                handler->SendSysMessage(LANG_LIST_RESPAWNS_LIMIT);
+                break;
+            }
         }
 
         return true;

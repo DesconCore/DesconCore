@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -51,9 +51,13 @@ void GroupMgr::InitGroupIds()
     }
 }
 
-void GroupMgr::RegisterGroupId(uint32 groupId)
+void GroupMgr::RegisterGroupId(ObjectGuid::LowType groupId)
 {
-    // Allocation was done in InitGroupIds()
+    // InitGroupIds() sizes the bitmap to the local MAX(guid) at startup. In cluster mode the
+    // group service assigns ids (auto-increment), which can exceed that bound, so grow on demand.
+    if (groupId >= _groupIds.size())
+        _groupIds.resize(groupId + 1);
+
     _groupIds[groupId] = true;
 
     // Groups are pulled in ascending order from db and _nextGroupId is initialized with 1,
@@ -97,6 +101,37 @@ void GroupMgr::RemoveGroup(Group* group)
     GroupStore.erase(group->GetGUID().GetCounter());
 }
 
+void GroupMgr::QueueEndRoll(ObjectGuid::LowType groupLowGuid, ObjectGuid lootSourceGuid)
+{
+    if (!groupLowGuid || lootSourceGuid.IsEmpty())
+        return;
+
+    std::scoped_lock lock(_pendingEndRollsLock);
+    _pendingEndRolls.push_back({ groupLowGuid, lootSourceGuid });
+}
+
+void GroupMgr::Update(uint32 diff)
+{
+    for (auto const& [guid, group] : GroupStore)
+        group->Update(diff);
+}
+
+void GroupMgr::ProcessPendingEndRolls()
+{
+    std::vector<PendingEndRoll> pending;
+    {
+        std::scoped_lock lock(_pendingEndRollsLock);
+        if (_pendingEndRolls.empty())
+            return;
+
+        pending.swap(_pendingEndRolls);
+    }
+
+    for (PendingEndRoll const& entry : pending)
+        if (Group* group = GetGroupByGUID(entry.GroupLowGuid))
+            group->EndRoll(entry.LootSourceGuid);
+}
+
 void GroupMgr::LoadGroups()
 {
     {
@@ -108,8 +143,11 @@ void GroupMgr::LoadGroups()
         // Delete all groups with less than 2 members
         CharacterDatabase.DirectExecute("DELETE FROM `groups` WHERE guid NOT IN (SELECT guid FROM group_member GROUP BY guid HAVING COUNT(guid) > 1)");
 
-        // Delete invalid lfg_data
-        CharacterDatabase.DirectExecute("DELETE lfg_data FROM lfg_data LEFT JOIN `groups` ON lfg_data.guid = groups.guid WHERE groups.guid IS NULL OR groups.groupType <> 12");
+        // Delete invalid lfg_data. GROUPTYPE_LFG (8) is a flag: premade Dungeon Finder groups are saved
+        // without GROUPTYPE_LFG_RESTRICTED (4), so matching exactly 12 dropped their dungeon on restart.
+        CharacterDatabase.DirectExecute("DELETE lfg_data FROM lfg_data "
+                                        "LEFT JOIN `groups` ON lfg_data.guid = groups.guid "
+                                        "WHERE groups.guid IS NULL OR (groups.groupType & 8) = 0");
         // CharacterDatabase.DirectExecute("DELETE `groups` FROM `groups` LEFT JOIN lfg_data ON groups.guid = lfg_data.guid WHERE groups.groupType=12 AND lfg_data.guid IS NULL"); // group should be left so binds are cleared when disbanded
 
         InitGroupIds();

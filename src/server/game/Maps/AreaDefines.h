@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -31,6 +31,7 @@ enum AreaTableIDs : uint32
     AREA_ELWYNN_FOREST                                       = 12,
     AREA_DUROTAR                                             = 14,
     AREA_DUSTWALLOW_MARSH                                    = 15,
+    AREA_AZSHARA                                             = 16,
     AREA_THE_BARRENS                                         = 17,
     AREA_WESTERN_PLAGUELANDS                                 = 28,
     AREA_STRANGLETHORN_VALE                                  = 33,
@@ -95,6 +96,7 @@ enum AreaTableIDs : uint32
     AREA_EVERSONG_WOODS                                      = 3430,
     AREA_GHOSTLANDS                                          = 3433,
     AREA_HELLFIRE_PENINSULA                                  = 3483,
+    AREA_SILVERMOON_CITY                                     = 3487,
     AREA_NAGRAND                                             = 3518,
     AREA_TEROKKAR_FOREST                                     = 3519,
     AREA_SHADOWMOON_VALLEY                                   = 3520,
@@ -157,6 +159,7 @@ enum AreaTableIDs : uint32
     AREA_THE_CHILLED_QUAGMIRE                                = 4589,
     AREA_WESTSPARK_WORKSHOP                                  = 4611,
     AREA_EASTSPARK_WORKSHOP                                  = 4612,
+    AREA_SUNREAVERS_SANCTUARY                                = 4616,
     AREA_VARGOTHS_RETREAT                                    = 4637,
     AREA_FORMATION_GROUNDS                                   = 4652,
     AREA_THE_CONSERVATORY_OF_LIFE                            = 4656,
@@ -169,6 +172,7 @@ enum AreaTableIDs : uint32
     AREA_SUNREAVER_PAVILION                                  = 4676,
     AREA_SILVER_COVENANT_PAVILION                            = 4677,
     AREA_ISLE_OF_CONQUEST                                    = 4710,
+    AREA_THE_SILVER_ENCLAVE                                  = 4740,
     AREA_ICECROWN_CITADEL                                    = 4812,
     AREA_HALLS_OF_REFLECTION                                 = 4820,
     AREA_THE_FROZEN_THRONE                                   = 4859,
@@ -234,6 +238,7 @@ enum MapIDs : uint32
     MAP_AUCHINDOUN_MANA_TOMBS                = 557,
     MAP_AUCHINDOUN_AUCHENAI_CRYPTS           = 558,
     MAP_THE_ESCAPE_FROM_DURNHOLDE            = 560,
+    MAP_BLADES_EDGE_ARENA                    = 562,
     MAP_BLACK_TEMPLE                         = 564,
     MAP_GRUULS_LAIR                          = 565,
     MAP_EYE_OF_THE_STORM                     = 566,

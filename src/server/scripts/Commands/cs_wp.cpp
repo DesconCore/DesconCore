@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -17,8 +17,11 @@
 
 #include "Chat.h"
 #include "CommandScript.h"
+#include "ObjectMgr.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "WaypointMgr.h"
+#include <vector>
 
 #if AC_COMPILER == AC_COMPILER_GNU
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -26,22 +29,27 @@
 
 using namespace Acore::ChatCommands;
 
+namespace
+{
+    constexpr uint32 wpEntry = VISUAL_WAYPOINT;
+}
+
 class wp_commandscript : public CommandScript
 {
 public:
-    wp_commandscript() : CommandScript("wp_commandscript") { }
+    wp_commandscript() : CommandScript("wp_commandscript") {}
 
     ChatCommandTable GetCommands() const override
     {
         static ChatCommandTable wpCommandTable =
         {
-            { "add",        HandleWpAddCommand,      SEC_ADMINISTRATOR, Console::No },
-            { "event",      HandleWpEventCommand,    SEC_ADMINISTRATOR, Console::No },
-            { "load",       HandleWpLoadCommand,     SEC_ADMINISTRATOR, Console::No },
-            { "modify",     HandleWpModifyCommand,   SEC_ADMINISTRATOR, Console::No },
-            { "unload",     HandleWpUnLoadCommand,   SEC_ADMINISTRATOR, Console::No },
-            { "reload",     HandleWpReloadCommand,   SEC_ADMINISTRATOR, Console::No },
-            { "show",       HandleWpShowCommand,     SEC_ADMINISTRATOR, Console::No }
+            { "add",        HandleWpAddCommand,      rbac::RBAC_PERM_COMMAND_WP_ADD,    Console::No },
+            { "event",      HandleWpEventCommand,    rbac::RBAC_PERM_COMMAND_WP_EVENT,  Console::No },
+            { "load",       HandleWpLoadCommand,     rbac::RBAC_PERM_COMMAND_WP_LOAD,   Console::No },
+            { "modify",     HandleWpModifyCommand,   rbac::RBAC_PERM_COMMAND_WP_MODIFY, Console::No },
+            { "unload",     HandleWpUnLoadCommand,   rbac::RBAC_PERM_COMMAND_WP_UNLOAD, Console::No },
+            { "reload",     HandleWpReloadCommand,   rbac::RBAC_PERM_COMMAND_WP_RELOAD, Console::No },
+            { "show",       HandleWpShowCommand,     rbac::RBAC_PERM_COMMAND_WP_SHOW,   Console::No }
         };
         static ChatCommandTable commandTable =
         {
@@ -49,6 +57,143 @@ public:
         };
         return commandTable;
     }
+
+    static bool AddWaypointsByPreparedStatement(ChatHandler* handler, WorldDatabaseConnection::Statements index,
+        uint32 pathid, Creature* target = nullptr)
+    {
+        ASSERT(handler);
+        WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(index);
+        stmt->SetData(0, pathid);
+        PreparedQueryResult result = WorldDatabase.Query(stmt);
+
+        if (!result)
+        {
+            handler->SendErrorMessage(LANG_WAYPOINT_NOTFOUND, pathid);
+            return false;
+        }
+
+        do
+        {
+            Field* fields = result->Fetch();
+            uint32 point = fields[0].Get<uint32>();
+            float x = fields[1].Get<float>();
+            float y = fields[2].Get<float>();
+            float z = fields[3].Get<float>();
+            float o = fields[4].Get<float>();
+            uint32 wpguid = fields[5].Get<uint32>();
+
+            Player* chr = handler->GetSession()->GetPlayer();
+            Map* map = chr->GetMap();
+
+            // Try to create new creature
+            Creature* wpCreature = new Creature;
+            if (!wpCreature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, chr->GetPhaseMaskForSpawn(),
+                wpEntry, 0, x, y, z, o))
+            {
+                handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, wpEntry);
+                delete wpCreature;
+                return false;
+            }
+
+            // Remove old waypoint for the same path_id and point if exists. If it is on another map it can't be
+            // removed from here, and its creature row stays behind once wpguid points to the new one.
+            if (wpguid != 0)
+                RemoveWaypointById(handler, wpguid);
+
+            // Save new waypoint to db
+            wpCreature->SaveToDB(map->GetId(), (1 << map->GetSpawnMode()), chr->GetPhaseMaskForSpawn());
+
+            // Set "wpguid" column to the new visual waypoint
+            WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_UPD_WAYPOINT_DATA_WPGUID);
+            stmt->SetData(0, wpCreature->GetSpawnId());
+            stmt->SetData(1, pathid);
+            stmt->SetData(2, point);
+
+            WorldDatabase.Execute(stmt);
+
+            // To call _LoadGoods(); _LoadQuests(); CreateTrainerSpells();
+            if (!wpCreature->LoadCreatureFromDB(wpCreature->GetSpawnId(), map, true, true))
+            {
+                handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, wpEntry);
+                delete wpCreature;
+                return false;
+            }
+
+            if (target)
+            {
+                wpCreature->SetDisplayId(target->GetDisplayId());
+                wpCreature->SetObjectScale(0.5f);
+                wpCreature->SetLevel(point > STRONG_MAX_LEVEL ? STRONG_MAX_LEVEL : point);
+            }
+        } while (result->NextRow());
+
+        return true;
+    }
+
+    /**
+    * Remove an existing waypoint by dbGuid.
+    *
+    * @param guid: The dbGuid of the waypoint
+    * @param deleteFromWaypointData: true if the caller wants to delete the wpGuid from the waypoint_data table
+    *                                should be false if we immediately recreate the waypoint and set a new value
+    *
+    * @return true - command did succeed, false - something went wrong
+    *
+    */
+    static bool RemoveWaypointById(ChatHandler* handler, ObjectGuid::LowType const guid,
+        bool deleteFromWaypointData = false)
+    {
+        ASSERT(handler);
+        Map* map = handler->GetSession()->GetPlayer()->GetMap();
+
+        // Copied out first: removing a creature from the world erases it from this store. Only visual waypoints:
+        // a stale wpguid can point at a spawn id that was given to another creature after a restart.
+        std::vector<Creature*> creatures;
+        auto const creatureRange = map->GetCreatureBySpawnIdStore().equal_range(guid);
+        for (auto itr = creatureRange.first; itr != creatureRange.second; ++itr)
+        {
+            if (itr->second->GetEntry() == wpEntry)
+                creatures.push_back(itr->second);
+        }
+
+        if (creatures.empty())
+        {
+            // Not spawned because its grid has not been loaded since the server started: delete the row if the
+            // spawn is on this map. DeleteCreatureData also keeps it from spawning when the grid loads. Not on an
+            // instanceable map, where another instance may have it spawned.
+            CreatureData const* data = sObjectMgr->GetCreatureData(guid);
+            if (!data || data->id != wpEntry || data->mapid != map->GetId() || map->Instanceable())
+            {
+                handler->PSendSysMessage(LANG_WAYPOINT_NOTREMOVED, guid);
+                return false;
+            }
+
+            sObjectMgr->DeleteCreatureData(guid);
+
+            WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_DEL_CREATURE);
+            stmt->SetData(0, guid);
+            WorldDatabase.Execute(stmt);
+        }
+
+        if (deleteFromWaypointData)
+        {
+            // Set "wpguid" column to "empty"
+            WorldDatabasePreparedStatement* stmt =
+                WorldDatabase.GetPreparedStatement(WORLD_UPD_WAYPOINT_DATA_BY_WPGUID);
+            stmt->SetData(0, guid);
+            WorldDatabase.Execute(stmt);
+        }
+
+        for (Creature* creature : creatures)
+        {
+            creature->CombatStop();
+            creature->DeleteFromDB();
+            creature->AddObjectToRemoveList();
+        }
+
+        return true;
+    }
+
     /**
     * Add a waypoint to a creature.
     *
@@ -70,7 +215,7 @@ public:
     *
     * @return true - command did succeed, false - something went wrong
     */
-    static bool HandleWpAddCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpAddCommand(ChatHandler* handler, char const* args)
     {
         // optional
         char* path_number = nullptr;
@@ -133,7 +278,7 @@ public:
         return true;
     }                                                           // HandleWpAddCommand
 
-    static bool HandleWpLoadCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpLoadCommand(ChatHandler* handler, char const* args)
     {
         if (!*args)
             return false;
@@ -212,7 +357,7 @@ public:
         return true;
     }
 
-    static bool HandleWpReloadCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpReloadCommand(ChatHandler* handler, char const* args)
     {
         if (!*args)
             return false;
@@ -227,7 +372,7 @@ public:
         return true;
     }
 
-    static bool HandleWpUnLoadCommand(ChatHandler* handler, const char* /*args*/)
+    static bool HandleWpUnLoadCommand(ChatHandler* handler, char const* /*args*/)
     {
         Creature* target = handler->getSelectedCreature();
 
@@ -268,7 +413,7 @@ public:
         return true;
     }
 
-    static bool HandleWpEventCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpEventCommand(ChatHandler* handler, char const* args)
     {
         if (!*args)
             return false;
@@ -339,7 +484,7 @@ public:
 
             uint32 a2, a3, a4, a5, a6;
             float a8, a9, a10, a11;
-            char const* a7;
+            std::string a7;
 
             WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_SCRIPT_BY_ID);
             stmt->SetData(0, id);
@@ -361,7 +506,7 @@ public:
                 a4 = fields[2].Get<uint32>();
                 a5 = fields[3].Get<uint32>();
                 a6 = fields[4].Get<uint32>();
-                a7 = fields[5].Get<std::string>().c_str();
+                a7 = fields[5].Get<std::string>();
                 a8 = fields[6].Get<float>();
                 a9 = fields[7].Get<float>();
                 a10 = fields[8].Get<float>();
@@ -427,7 +572,7 @@ public:
                 return true;
             }
 
-            std::string arg_string  = arg_2;
+            std::string arg_string = arg_2;
 
             if ((arg_string != "setid") && (arg_string != "delay") && (arg_string != "command")
                     && (arg_string != "datalong") && (arg_string != "datalong2") && (arg_string != "dataint") && (arg_string != "posx")
@@ -540,7 +685,7 @@ public:
         return true;
     }
 
-    static bool HandleWpModifyCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpModifyCommand(ChatHandler* handler, char const* args)
     {
         if (!*args)
             return false;
@@ -556,8 +701,8 @@ public:
         // Check
         // Remember: "show" must also be the name of a column!
         if ((show != "delay") && (show != "action") && (show != "action_chance")
-                && (show != "move_type") && (show != "del") && (show != "move") && (show != "wpadd")
-           )
+            && (show != "move_type") && (show != "del") && (show != "move") && (show != "wpadd")
+            )
         {
             return false;
         }
@@ -717,7 +862,7 @@ public:
             return true;
         }                                                       // move
 
-        const char* text = arg_str;
+        char const* text = arg_str;
 
         if (text == 0)
         {
@@ -736,62 +881,62 @@ public:
         return true;
     }
 
-    static bool HandleWpShowCommand(ChatHandler* handler, const char* args)
+    static bool HandleWpShowCommand(ChatHandler* handler, std::string show, Optional<uint32> pathId)
     {
-        if (!*args)
+        if (show != "on" && show != "off" && show != "first" && show != "last" && show != "info")
             return false;
-
-        // first arg: on, off, first, last
-        char* show_str = strtok((char*)args, " ");
-        if (!show_str)
-            return false;
-
-        // second arg: GUID (optional, if a creature is selected)
-        char* guid_str = strtok((char*)nullptr, " ");
 
         uint32 pathid = 0;
         Creature* target = handler->getSelectedCreature();
 
-        // Did player provide a PathID?
-
-        if (!guid_str)
-        {
-            // No PathID provided
-            // -> Player must have selected a creature
-
-            if (!target)
-            {
-                handler->SendErrorMessage(LANG_SELECT_CREATURE);
-                return false;
-            }
-
-            pathid = target->GetWaypointPath();
-        }
-        else
-        {
-            // PathID provided
-            // Warn if player also selected a creature
-            // -> Creature selection is ignored <-
-            if (target)
-                handler->SendSysMessage(LANG_WAYPOINT_CREATSELECTED);
-
-            pathid = atoi((char*)guid_str);
-        }
-
-        std::string show = show_str;
-
-        //handler->PSendSysMessage("wpshow - show: {}", show);
-
-        // Show info for the selected waypoint
+        // Checks for early return
         if (show == "info")
         {
-            // Check if the user did specify a visual waypoint
-            if (!target || target->GetEntry() != VISUAL_WAYPOINT)
+            // Check if the user is targeting a visual waypoint
+            if (!target || target->GetEntry() != wpEntry)
             {
                 handler->SendErrorMessage(LANG_WAYPOINT_VP_SELECT);
                 return false;
             }
+        }
+        // If command equals "off" we do not need a guid or target, just delete all WPs in the current map
+        else if (show != "off")
+        {
+            // Did player provide a PathID?
+            if (pathId)
+            {
+                // PathID provided
+                // Warn if player also selected a creature
+                // -> Creature selection is ignored <-
+                if (target)
+                    handler->SendSysMessage(LANG_WAYPOINT_CREATSELECTED);
 
+                pathid = *pathId;
+            }
+            else
+            {
+                // No PathID provided
+                // -> Player must have selected a creature
+                if (!target)
+                {
+                    handler->SendErrorMessage(LANG_SELECT_CREATURE);
+                    return false;
+                }
+
+                pathid = target->GetWaypointPath();
+
+                // If target hasn't got a path -> we should return an error
+                if (pathid == 0)
+                {
+                    handler->SendErrorMessage(LANG_WAYPOINT_NOTFOUND, target->GetEntry());
+                    return false;
+                }
+            }
+        }
+
+        // Show info for the selected waypoint
+        if (show == "info")
+        {
             WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_ALL_BY_WPGUID);
 
             stmt->SetData(0, target->GetSpawnId());
@@ -804,7 +949,6 @@ public:
                 return false;
             }
 
-            handler->SendSysMessage("|cff00ffffDEBUG: wp show info:|r");
             do
             {
                 Field* fields = result->Fetch();
@@ -825,218 +969,29 @@ public:
             return true;
         }
 
+        // Show all waypoints in #pathid
         if (show == "on")
         {
-            WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_POS_BY_ID);
-
-            stmt->SetData(0, pathid);
-
-            PreparedQueryResult result = WorldDatabase.Query(stmt);
-
-            if (!result)
-            {
-                handler->SendErrorMessage("|cffff33ffPath no found.|r");
-                return false;
-            }
-
-            handler->PSendSysMessage("|cff00ff00DEBUG: wp on, PathID: |cff00ffff{}|r", pathid);
-
-            // Delete all visuals for this NPC
-            stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_WPGUID_BY_ID);
-
-            stmt->SetData(0, pathid);
-
-            PreparedQueryResult result2 = WorldDatabase.Query(stmt);
-
-            if (result2)
-            {
-                bool hasError = false;
-                do
-                {
-                    Field* fields = result2->Fetch();
-                    uint32 wpguid = fields[0].Get<uint32>();
-                    Creature* creature = handler->GetSession()->GetPlayer()->GetMap()->GetCreature(ObjectGuid::Create<HighGuid::Unit>(VISUAL_WAYPOINT, wpguid));
-
-                    if (!creature)
-                    {
-                        handler->PSendSysMessage(LANG_WAYPOINT_NOTREMOVED, wpguid);
-                        hasError = true;
-
-                        WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_DEL_CREATURE);
-                        stmt->SetData(0, wpguid);
-
-                        WorldDatabase.Execute(stmt);
-                    }
-                    else
-                    {
-                        creature->CombatStop();
-                        creature->DeleteFromDB();
-                        creature->AddObjectToRemoveList();
-                    }
-                } while (result2->NextRow());
-
-                if (hasError)
-                {
-                    handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR1);
-                    handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR2);
-                    handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR3);
-                }
-            }
-
-            do
-            {
-                Field* fields = result->Fetch();
-                uint32 point    = fields[0].Get<uint32>();
-                float x         = fields[1].Get<float>();
-                float y         = fields[2].Get<float>();
-                float z         = fields[3].Get<float>();
-
-                uint32 id = VISUAL_WAYPOINT;
-
-                Player* chr = handler->GetSession()->GetPlayer();
-                Map* map = chr->GetMap();
-                float o = chr->GetOrientation();
-
-                Creature* wpCreature = new Creature;
-                if (!wpCreature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, chr->GetPhaseMaskForSpawn(), id, 0, x, y, z, o))
-                {
-                    handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, id);
-                    delete wpCreature;
-                    return false;
-                }
-
-                wpCreature->SaveToDB(map->GetId(), (1 << map->GetSpawnMode()), chr->GetPhaseMaskForSpawn());
-
-                // Set "wpguid" column to the visual waypoint
-                WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_UPD_WAYPOINT_DATA_WPGUID);
-                stmt->SetData(0, wpCreature->GetSpawnId());
-                stmt->SetData(1, pathid);
-                stmt->SetData(2, point);
-
-                WorldDatabase.Execute(stmt);
-
-                // To call _LoadGoods(); _LoadQuests(); CreateTrainerSpells();
-                if (!wpCreature->LoadCreatureFromDB(wpCreature->GetSpawnId(), map, true, true))
-                {
-                    handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, id);
-                    delete wpCreature;
-                    return false;
-                }
-
-                if (target)
-                {
-                    wpCreature->SetDisplayId(target->GetDisplayId());
-                    wpCreature->SetObjectScale(0.5f);
-                    wpCreature->SetLevel(point > STRONG_MAX_LEVEL ? STRONG_MAX_LEVEL : point);
-                }
-            } while (result->NextRow());
-
-            handler->SendSysMessage("|cff00ff00Showing the current creature's path.|r");
-            return true;
+            return AddWaypointsByPreparedStatement(handler, WORLD_SEL_WAYPOINT_DATA_POS_BY_ID, pathid, target);
         }
 
+        // Show first waypoint in #pathid
         if (show == "first")
         {
-            handler->PSendSysMessage("|cff00ff00DEBUG: wp first, GUID: {}|r", pathid);
-
-            WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_POS_FIRST_BY_ID);
-            stmt->SetData(0, pathid);
-
-            PreparedQueryResult result = WorldDatabase.Query(stmt);
-            if (!result)
-            {
-                handler->SendErrorMessage(LANG_WAYPOINT_NOTFOUND, pathid);
-                return false;
-            }
-
-            Field* fields = result->Fetch();
-            float x         = fields[0].Get<float>();
-            float y         = fields[1].Get<float>();
-            float z         = fields[2].Get<float>();
-            uint32 id = VISUAL_WAYPOINT;
-
-            Player* chr = handler->GetSession()->GetPlayer();
-            float o = chr->GetOrientation();
-            Map* map = chr->GetMap();
-
-            Creature* creature = new Creature;
-            if (!creature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, chr->GetPhaseMaskForSpawn(), id, 0, x, y, z, o))
-            {
-                handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, id);
-                delete creature;
-                return false;
-            }
-
-            creature->SaveToDB(map->GetId(), (1 << map->GetSpawnMode()), chr->GetPhaseMaskForSpawn());
-            if (!creature->LoadCreatureFromDB(creature->GetSpawnId(), map, true, true))
-            {
-                handler->PSendSysMessage(LANG_WAYPOINT_VP_NOTCREATED, id);
-                delete creature;
-                return false;
-            }
-
-            if (target)
-            {
-                creature->SetDisplayId(target->GetDisplayId());
-                creature->SetObjectScale(0.5f);
-            }
-
-            return true;
+            return AddWaypointsByPreparedStatement(handler, WORLD_SEL_WAYPOINT_DATA_POS_FIRST_BY_ID, pathid, target);
         }
 
+        // Show last waypoint in #pathid
         if (show == "last")
         {
-            handler->PSendSysMessage("|cff00ff00DEBUG: wp last, PathID: |r|cff00ffff{}|r", pathid);
-
-            WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_POS_LAST_BY_ID);
-            stmt->SetData(0, pathid);
-
-            PreparedQueryResult result = WorldDatabase.Query(stmt);
-            if (!result)
-            {
-                handler->SendErrorMessage(LANG_WAYPOINT_NOTFOUNDLAST, pathid);
-                return false;
-            }
-
-            Field* fields = result->Fetch();
-            float x = fields[0].Get<float>();
-            float y = fields[1].Get<float>();
-            float z = fields[2].Get<float>();
-            float o = fields[3].Get<float>();
-            uint32 id = VISUAL_WAYPOINT;
-
-            Player* chr = handler->GetSession()->GetPlayer();
-            Map* map = chr->GetMap();
-
-            Creature* creature = new Creature;
-            if (!creature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, chr->GetPhaseMaskForSpawn(), id, 0, x, y, z, o))
-            {
-                handler->PSendSysMessage(LANG_WAYPOINT_NOTCREATED, id);
-                delete creature;
-                return false;
-            }
-
-            creature->SaveToDB(map->GetId(), (1 << map->GetSpawnMode()), chr->GetPhaseMaskForSpawn());
-            if (!creature->LoadCreatureFromDB(creature->GetSpawnId(), map, true, true))
-            {
-                handler->PSendSysMessage(LANG_WAYPOINT_NOTCREATED, id);
-                delete creature;
-                return false;
-            }
-
-            if (target)
-            {
-                creature->SetDisplayId(target->GetDisplayId());
-                creature->SetObjectScale(0.5f);
-            }
-
-            return true;
+            return AddWaypointsByPreparedStatement(handler, WORLD_SEL_WAYPOINT_DATA_POS_LAST_BY_ID, pathid, target);
         }
 
+        // Delete all waypoints
         if (show == "off")
         {
             WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_CREATURE_BY_ID);
-            stmt->SetArguments(1, 1, 1);
+            stmt->SetArguments(wpEntry, wpEntry);
 
             PreparedQueryResult result = WorldDatabase.Query(stmt);
             if (!result)
@@ -1046,49 +1001,20 @@ public:
             }
 
             bool hasError = false;
-
             do
             {
-                Field* fields = result->Fetch();
-                ObjectGuid::LowType guid = fields[0].Get<uint32>();
-                Creature* creature = handler->GetSession()->GetPlayer()->GetMap()->GetCreature(ObjectGuid::Create<HighGuid::Unit>(VISUAL_WAYPOINT, guid));
-                if (!creature)
-                {
-                    handler->PSendSysMessage(LANG_WAYPOINT_NOTREMOVED, guid);
-                    hasError = true;
-
-                    WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_DEL_CREATURE);
-
-                    stmt->SetData(0, guid);
-
-                    WorldDatabase.Execute(stmt);
-                }
-                else
-                {
-                    creature->CombatStop();
-                    creature->DeleteFromDB();
-                    creature->AddObjectToRemoveList();
-                }
+                ObjectGuid::LowType const guid = result->Fetch()[0].Get<uint32>();
+                hasError |= !RemoveWaypointById(handler, guid, true);
             } while (result->NextRow());
 
-            // set "wpguid" column to "empty" - no visual waypoint spawned
-            stmt = WorldDatabase.GetPreparedStatement(WORLD_UPD_WAYPOINT_DATA_ALL_WPGUID);
-
-            WorldDatabase.Execute(stmt);
-
             if (hasError)
-            {
                 handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR1);
-                handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR2);
-                handler->PSendSysMessage(LANG_WAYPOINT_TOOFAR3);
-            }
 
             handler->SendSysMessage(LANG_WAYPOINT_VP_ALLREMOVED);
             return true;
         }
 
-        handler->PSendSysMessage("|cffff33ffDEBUG: wpshow - no valid command found|r");
-        return true;
+        return false;
     }
 };
 

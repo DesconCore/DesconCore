@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,9 +18,12 @@
 #ifndef AZEROTHCORE_PET_DEFINES_H
 #define AZEROTHCORE_PET_DEFINES_H
 
+#include "DatabaseEnvFwd.h"
 #include "Define.h"
+#include "ObjectGuid.h"
 #include "Optional.h"
 #include <array>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -75,10 +78,10 @@ enum ActionFeedback
     FEEDBACK_CANT_ATT_TARGET    = 3
 };
 
-enum PetTalk
+enum PetAction : int32
 {
-    PET_TALK_SPECIAL_SPELL      = 0,
-    PET_TALK_ATTACK             = 1
+    PET_ACTION_SPECIAL_SPELL    = 0,
+    PET_ACTION_ATTACK           = 1
 };
 
 enum PetLoadState
@@ -137,6 +140,7 @@ enum NPCEntries
 enum PetScalingSpells
 {
     SPELL_PET_AVOIDANCE                 = 32233,
+    SPELL_PET_SCALING_MASTER_03         = 67557, // Serverside - Pet Scaling - Master Spell 03 - Intellect, Spirit, Resilience
     SPELL_PET_SCALING_MASTER_06         = 67561, // Serverside - Pet Scaling - Master Spell 06 - Spell Hit, Expertise, Spell Penetration
 
     // Hunter
@@ -168,10 +172,12 @@ enum PetScalingSpells
     SPELL_FIRE_ELEMENTAL_SCALING_02     = 35666,
     SPELL_FIRE_ELEMENTAL_SCALING_03     = 35667,
     SPELL_FIRE_ELEMENTAL_SCALING_04     = 35668,
+    SPELL_FIRE_ELEMENTAL_FIRE_SHIELD    = 13377,
     SPELL_EARTH_ELEMENTAL_SCALING_01    = 65225,
     SPELL_EARTH_ELEMENTAL_SCALING_02    = 65226,
     SPELL_EARTH_ELEMENTAL_SCALING_03    = 65227,
     SPELL_EARTH_ELEMENTAL_SCALING_04    = 65228,
+    SPELL_EARTH_ELEMENTAL_THREAT        = 35773,
     SPELL_ORC_RACIAL_COMMAND_SHAMAN     = 65223,
 
     // Priest
@@ -200,10 +206,14 @@ enum PetScalingSpells
     SPELL_DK_PET_SCALING_03             = 61697,
     SPELL_DK_AVOIDANCE                  = 65220,
     SPELL_DK_ARMY_OF_THE_DEAD_PASSIVE   = 49040,
+    SPELL_SUMMON_HEAL                   = 36492, // Serverside - Summon Heal
+    SPELL_RISEN_GHOUL_SELF_STUN         = 47466,
 };
 
-#define PET_FOLLOW_DIST  1.0f
-#define PET_FOLLOW_ANGLE (M_PI/2)
+constexpr float PET_FOLLOW_DIST = 2.0f;
+constexpr float PET_FOLLOW_ANGLE = std::numbers::pi_v<float> / 2;
+constexpr float MINI_PET_SUMMON_ANGLE = std::numbers::pi_v<float> / 4;
+constexpr float MINI_PET_FOLLOW_ANGLE = std::numbers::pi_v<float>;
 
 class PetStable
 {
@@ -238,6 +248,32 @@ public:
     {
         return UnslottedPets.size() == 1 && UnslottedPets[0].Type == HUNTER_PET ? &UnslottedPets[0] : nullptr;
     }
+};
+
+/// The autocast on/off state a player set on one spell of one temporary pet.
+struct PetAutocastState
+{
+    uint32 Entry;
+    uint32 Spell;
+    bool Autocast;
+};
+
+/// The autocast on/off state a player set on a temporary pet, kept per character so the next summon restores it.
+/// Only pets whose SummonProperties row carries SUMMON_PROP_FLAG_SAVE_PET_AUTOCAST are stored
+class PetAutocastPreferences
+{
+public:
+    /// Fills the store from the character's rows, or clears it when there are none.
+    void Load(PreparedQueryResult result);
+
+    /// Remembers the state and writes it back to the characters database.
+    void Set(ObjectGuid::LowType ownerGuid, uint32 entry, uint32 spell, bool autocast);
+
+    /// Every state remembered for the character, in no particular order: one character owns a handful of them.
+    [[nodiscard]] std::vector<PetAutocastState> const& GetStates() const { return _states; }
+
+private:
+    std::vector<PetAutocastState> _states;
 };
 
 #endif

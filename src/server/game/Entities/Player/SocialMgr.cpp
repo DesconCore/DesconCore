@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -18,11 +18,91 @@
 #include "SocialMgr.h"
 #include "AccountMgr.h"
 #include "DatabaseEnv.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Optional.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "Util.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
+
+namespace
+{
+bool AreAccountsRafLinked(WorldSession const* first, WorldSession const* second)
+{
+    uint32 const firstAccountId = first->GetAccountId();
+    uint32 const secondAccountId = second->GetAccountId();
+    uint32 const firstRecruiterId = first->GetRecruiterId();
+    uint32 const secondRecruiterId = second->GetRecruiterId();
+    return (secondRecruiterId && secondRecruiterId == firstAccountId) ||
+           (firstRecruiterId && firstRecruiterId == secondAccountId);
+}
+
+WorldPacket BuildFriendStatusPacket(FriendsResult result, ObjectGuid const& friendGuid, FriendInfo const& fi)
+{
+    WorldPacket data(SMSG_FRIEND_STATUS, 9);
+    data << uint8(result);
+    data << friendGuid;
+    switch (result)
+    {
+        case FRIEND_ADDED_OFFLINE:
+        case FRIEND_ADDED_ONLINE:
+            data << fi.Note;
+            break;
+        default:
+            break;
+    }
+
+    switch (result)
+    {
+        case FRIEND_ADDED_ONLINE:
+        case FRIEND_ONLINE:
+            data << uint8(fi.Status);
+            data << uint32(fi.Area);
+            data << uint32(fi.Level);
+            data << uint32(fi.Class);
+            break;
+        case FRIEND_FLAGS_CHANGED:
+            data << uint8(fi.Status);
+            break;
+        case FRIEND_AREA_CHANGED:
+            data << uint32(fi.Area);
+            break;
+        default:
+            break;
+    }
+
+    return data;
+}
+
+template <typename Fn>
+void ForEachVisibleFriendLister(std::unordered_set<ObjectGuid> const& listers, Player* player, Fn&& fn)
+{
+    TeamId const teamId = player->GetTeamId();
+    AccountTypes const gmLevelInWhoList = AccountTypes(sWorld->getIntConfig(CONFIG_GM_LEVEL_IN_WHO_LIST));
+
+    for (ObjectGuid const& listerGuid : listers)
+    {
+        Player* pFriend = ObjectAccessor::FindPlayer(listerGuid);
+        if (!pFriend)
+            continue;
+
+        WorldSession* session = pFriend->GetSession();
+        // PLAYER see his team only and PLAYER can't see MODERATOR, GAME MASTER, ADMINISTRATOR characters
+        // MODERATOR, GAME MASTER, ADMINISTRATOR can see all
+        if (!session->HasPermission(rbac::RBAC_PERM_WHO_SEE_ALL_SEC_LEVELS) &&
+            player->GetSession()->GetSecurity() > gmLevelInWhoList)
+            continue;
+
+        if (pFriend->GetTeamId() != teamId && !session->HasPermission(rbac::RBAC_PERM_TWO_SIDE_WHO_LIST))
+            continue;
+
+        if (player->IsVisibleGloballyFor(pFriend))
+            fn(pFriend);
+    }
+}
+}
 
 PlayerSocial::PlayerSocial(): m_playerGUID() { }
 
@@ -37,7 +117,7 @@ uint32 PlayerSocial::GetNumberOfSocialsWithFlag(SocialFlag flag) const
     return counter;
 }
 
-bool PlayerSocial::AddToSocialList(ObjectGuid friendGuid, SocialFlag flag)
+bool PlayerSocial::AddToSocialList(ObjectGuid const& friendGuid, SocialFlag flag)
 {
     // check client limits
     if (GetNumberOfSocialsWithFlag(flag) >= (((flag & SOCIAL_FLAG_FRIEND) != 0) ? SOCIALMGR_FRIEND_LIMIT : SOCIALMGR_IGNORE_LIMIT))
@@ -68,16 +148,23 @@ bool PlayerSocial::AddToSocialList(ObjectGuid friendGuid, SocialFlag flag)
 
         CharacterDatabase.Execute(stmt);
     }
+
+    if ((flag & SOCIAL_FLAG_FRIEND) != 0)
+        sSocialMgr->AddFriendLister(GetPlayerGUID(), friendGuid);
+
     return true;
 }
 
-void PlayerSocial::RemoveFromSocialList(ObjectGuid friendGuid, SocialFlag flag)
+void PlayerSocial::RemoveFromSocialList(ObjectGuid const& friendGuid, SocialFlag flag)
 {
     auto itr = m_playerSocialMap.find(friendGuid);
     if (itr == m_playerSocialMap.end())                     // not exist
         return;
 
     itr->second.Flags &= ~flag;
+
+    if ((flag & SOCIAL_FLAG_FRIEND) != 0)
+        sSocialMgr->RemoveFriendLister(GetPlayerGUID(), friendGuid);
 
     if (itr->second.Flags == 0)
     {
@@ -102,7 +189,7 @@ void PlayerSocial::RemoveFromSocialList(ObjectGuid friendGuid, SocialFlag flag)
     }
 }
 
-void PlayerSocial::SetFriendNote(ObjectGuid friendGuid, std::string note)
+void PlayerSocial::SetFriendNote(ObjectGuid const& friendGuid, std::string note)
 {
     auto itr = m_playerSocialMap.find(friendGuid);
     if (itr == m_playerSocialMap.end())                     // not exist
@@ -119,6 +206,15 @@ void PlayerSocial::SetFriendNote(ObjectGuid friendGuid, std::string note)
     CharacterDatabase.Execute(stmt);
 
     m_playerSocialMap[friendGuid].Note = note;
+}
+
+void PlayerSocial::SetSocialEntryForTest(ObjectGuid const& friendGuid, uint8 flags, std::string const& note)
+{
+    m_playerSocialMap[friendGuid] = FriendInfo(flags, note);
+    if ((flags & SOCIAL_FLAG_FRIEND) != 0)
+        sSocialMgr->AddFriendLister(GetPlayerGUID(), friendGuid);
+    else
+        sSocialMgr->RemoveFriendLister(GetPlayerGUID(), friendGuid);
 }
 
 void PlayerSocial::SendSocialList(Player* player, uint32 flags)
@@ -172,11 +268,11 @@ void PlayerSocial::SendSocialList(Player* player, uint32 flags)
     }
 
     data.put<uint32>(countPos, totalCount);
-    player->GetSession()->SendPacket(&data);
+    player->SendDirectMessage(&data);
     LOG_DEBUG("network", "WORLD: Sent SMSG_CONTACT_LIST");
 }
 
-bool PlayerSocial::_checkContact(ObjectGuid guid, SocialFlag flags) const
+bool PlayerSocial::_checkContact(ObjectGuid const& guid, SocialFlag flags) const
 {
     auto const& itr = m_playerSocialMap.find(guid);
     if (itr != m_playerSocialMap.end())
@@ -185,12 +281,12 @@ bool PlayerSocial::_checkContact(ObjectGuid guid, SocialFlag flags) const
     return false;
 }
 
-bool PlayerSocial::HasFriend(ObjectGuid friend_guid) const
+bool PlayerSocial::HasFriend(ObjectGuid const& friend_guid) const
 {
     return _checkContact(friend_guid, SOCIAL_FLAG_FRIEND);
 }
 
-bool PlayerSocial::HasIgnore(ObjectGuid ignore_guid) const
+bool PlayerSocial::HasIgnore(ObjectGuid const& ignore_guid) const
 {
     return _checkContact(ignore_guid, SOCIAL_FLAG_IGNORED);
 }
@@ -209,7 +305,39 @@ SocialMgr* SocialMgr::instance()
     return &instance;
 }
 
-void SocialMgr::GetFriendInfo(Player* player, ObjectGuid friendGUID, FriendInfo& friendInfo)
+void SocialMgr::AddFriendLister(ObjectGuid const& listerGuid, ObjectGuid const& friendGuid)
+{
+    if (!listerGuid || !friendGuid)
+        return;
+
+    _friendListers[friendGuid].insert(listerGuid);
+}
+
+void SocialMgr::RemoveFriendLister(ObjectGuid const& listerGuid, ObjectGuid const& friendGuid)
+{
+    auto const itr = _friendListers.find(friendGuid);
+    if (itr == _friendListers.end())
+        return;
+
+    itr->second.erase(listerGuid);
+    if (itr->second.empty())
+        _friendListers.erase(itr);
+}
+
+void SocialMgr::RemovePlayerSocial(ObjectGuid const& guid)
+{
+    auto const itr = m_socialMap.find(guid);
+    if (itr == m_socialMap.end())
+        return;
+
+    for (auto const& [friendGuid, info] : itr->second.m_playerSocialMap)
+        if ((info.Flags & SOCIAL_FLAG_FRIEND) != 0)
+            RemoveFriendLister(guid, friendGuid);
+
+    m_socialMap.erase(itr);
+}
+
+void SocialMgr::GetFriendInfo(Player* player, ObjectGuid const& friendGUID, FriendInfo& friendInfo)
 {
     if (!player)
         return;
@@ -219,76 +347,103 @@ void SocialMgr::GetFriendInfo(Player* player, ObjectGuid friendGUID, FriendInfo&
     friendInfo.Level = 0;
     friendInfo.Class = 0;
 
+    if (PlayerSocial const* social = player->GetSocial())
+    {
+        auto const& itr = social->m_playerSocialMap.find(friendGUID);
+        if (itr != social->m_playerSocialMap.end())
+            friendInfo.Note = itr->second.Note;
+    }
+
     Player* pFriend = ObjectAccessor::FindConnectedPlayer(friendGUID);
     if (!pFriend || pFriend->GetSession()->IsGMAccount())
         return;
 
     TeamId teamId = player->GetTeamId();
-    AccountTypes security = player->GetSession()->GetSecurity();
-    bool allowTwoSideWhoList = sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_WHO_LIST);
     AccountTypes gmLevelInWhoList = AccountTypes(sWorld->getIntConfig(CONFIG_GM_LEVEL_IN_WHO_LIST));
-
-    auto const& itr = player->GetSocial()->m_playerSocialMap.find(friendGUID);
-    if (itr != player->GetSocial()->m_playerSocialMap.end())
-        friendInfo.Note = itr->second.Note;
 
     // PLAYER see his team only and PLAYER can't see MODERATOR, GAME MASTER, ADMINISTRATOR characters
     // MODERATOR, GAME MASTER, ADMINISTRATOR can see all
-    if ((!AccountMgr::IsPlayerAccount(security) || ((pFriend->GetTeamId() == teamId || allowTwoSideWhoList) && pFriend->GetSession()->GetSecurity() <= gmLevelInWhoList)) && pFriend->IsVisibleGloballyFor(player))
+    if (!player->GetSession()->HasPermission(rbac::RBAC_PERM_WHO_SEE_ALL_SEC_LEVELS) &&
+        pFriend->GetSession()->GetSecurity() > gmLevelInWhoList)
+        return;
+
+    if (pFriend->GetTeamId() != teamId && !player->GetSession()->HasPermission(rbac::RBAC_PERM_TWO_SIDE_WHO_LIST))
+        return;
+
+    if (pFriend->IsVisibleGloballyFor(player))
     {
         friendInfo.Status = FRIEND_STATUS_ONLINE;
         if (pFriend->isAFK())
             friendInfo.Status = FRIEND_STATUS_AFK;
         if (pFriend->isDND())
             friendInfo.Status = FRIEND_STATUS_DND;
+
+        if (AreAccountsRafLinked(player->GetSession(), pFriend->GetSession()))
+            friendInfo.Status = FriendStatus(uint32(friendInfo.Status) | FRIEND_STATUS_RAF);
+
         friendInfo.Area = pFriend->GetZoneId();
         friendInfo.Level = pFriend->GetLevel();
         friendInfo.Class = pFriend->getClass();
     }
 }
 
-void SocialMgr::MakeFriendStatusPacket(FriendsResult result, ObjectGuid guid, WorldPacket* data)
+void SocialMgr::MakeFriendStatusPacket(FriendsResult result, ObjectGuid const& guid, WorldPacket* data)
 {
     data->Initialize(SMSG_FRIEND_STATUS, 9);
     *data << uint8(result);
     *data << guid;
 }
 
-void SocialMgr::SendFriendStatus(Player* player, FriendsResult result, ObjectGuid friendGuid, bool broadcast)
+void SocialMgr::SendFriendStatus(Player* player, FriendsResult result, ObjectGuid const& friendGuid, bool broadcast)
 {
+    if (!player)
+        return;
+
+    if (broadcast)
+    {
+        auto const listerItr = _friendListers.find(player->GetGUID());
+        if (listerItr == _friendListers.end() || listerItr->second.empty())
+            return;
+
+        FriendInfo fi;
+        GetFriendInfo(player, friendGuid, fi);
+
+        if ((result == FRIEND_FLAGS_CHANGED || result == FRIEND_AREA_CHANGED) && fi.Status == FRIEND_STATUS_OFFLINE)
+            return;
+
+        WorldPacket basePacket = BuildFriendStatusPacket(result, friendGuid, fi);
+
+        if ((result == FRIEND_ONLINE || result == FRIEND_FLAGS_CHANGED) && fi.Status != FRIEND_STATUS_OFFLINE)
+        {
+            Optional<WorldPacket> rafPacket;
+            ForEachVisibleFriendLister(listerItr->second, player, [&](Player* lister)
+            {
+                if (AreAccountsRafLinked(lister->GetSession(), player->GetSession()))
+                {
+                    if (!rafPacket)
+                    {
+                        FriendInfo rafInfo = fi;
+                        rafInfo.Status = FriendStatus(uint32(rafInfo.Status) | FRIEND_STATUS_RAF);
+                        rafPacket = BuildFriendStatusPacket(result, friendGuid, rafInfo);
+                    }
+
+                    lister->SendDirectMessage(&*rafPacket);
+                }
+                else
+                    lister->SendDirectMessage(&basePacket);
+            });
+            return;
+        }
+
+        BroadcastToFriendListers(player, &basePacket);
+        return;
+    }
+
     FriendInfo fi;
     GetFriendInfo(player, friendGuid, fi);
 
-    WorldPacket data(SMSG_FRIEND_STATUS, 9);
-    data << uint8(result);
-    data << friendGuid;
-    switch (result)
-    {
-        case FRIEND_ADDED_OFFLINE:
-        case FRIEND_ADDED_ONLINE:
-            data << fi.Note;
-            break;
-        default:
-            break;
-    }
-
-    switch (result)
-    {
-        case FRIEND_ADDED_ONLINE:
-        case FRIEND_ONLINE:
-            data << uint8(fi.Status);
-            data << uint32(fi.Area);
-            data << uint32(fi.Level);
-            data << uint32(fi.Class);
-            break;
-        default:
-            break;
-    }
-
-    if (broadcast)
-        BroadcastToFriendListers(player, &data);
-    else
-        player->GetSession()->SendPacket(&data);
+    WorldPacket data = BuildFriendStatusPacket(result, friendGuid, fi);
+    player->SendDirectMessage(&data);
 }
 
 void SocialMgr::BroadcastToFriendListers(Player* player, WorldPacket* packet)
@@ -296,28 +451,20 @@ void SocialMgr::BroadcastToFriendListers(Player* player, WorldPacket* packet)
     if (!player)
         return;
 
-    TeamId teamId = player->GetTeamId();
-    AccountTypes security = player->GetSession()->GetSecurity();
-    bool allowTwoSideWhoList = sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_WHO_LIST);
-    AccountTypes gmLevelInWhoList = AccountTypes(sWorld->getIntConfig(CONFIG_GM_LEVEL_IN_WHO_LIST));
+    auto const listerItr = _friendListers.find(player->GetGUID());
+    if (listerItr == _friendListers.end())
+        return;
 
-    for (auto const& itr : m_socialMap)
+    ForEachVisibleFriendLister(listerItr->second, player, [packet](Player* lister)
     {
-        auto const& itr2 = itr.second.m_playerSocialMap.find(player->GetGUID());
-        if (itr2 != itr.second.m_playerSocialMap.end() && (itr2->second.Flags & SOCIAL_FLAG_FRIEND))
-        {
-            Player* pFriend = ObjectAccessor::FindPlayer(itr.first);
-
-            // PLAYER see his team only and PLAYER can't see MODERATOR, GAME MASTER, ADMINISTRATOR characters
-            // MODERATOR, GAME MASTER, ADMINISTRATOR can see all
-            if (pFriend && (!AccountMgr::IsPlayerAccount(pFriend->GetSession()->GetSecurity()) || ((pFriend->GetTeamId() == teamId || allowTwoSideWhoList) && security <= gmLevelInWhoList)) && player->IsVisibleGloballyFor(pFriend))
-                pFriend->GetSession()->SendPacket(packet);
-        }
-    }
+        lister->SendDirectMessage(packet);
+    });
 }
 
-PlayerSocial* SocialMgr::LoadFromDB(PreparedQueryResult result, ObjectGuid guid)
+PlayerSocial* SocialMgr::LoadFromDB(PreparedQueryResult result, ObjectGuid const& guid)
 {
+    RemovePlayerSocial(guid);
+
     PlayerSocial* social = &m_socialMap[guid];
     social->SetPlayerGUID(guid);
 
@@ -333,6 +480,8 @@ PlayerSocial* SocialMgr::LoadFromDB(PreparedQueryResult result, ObjectGuid guid)
         auto note = fields[2].Get<std::string>();
 
         social->m_playerSocialMap[friendGuid] = FriendInfo(flags, note);
+        if ((flags & SOCIAL_FLAG_FRIEND) != 0)
+            AddFriendLister(guid, friendGuid);
     } while (result->NextRow());
 
     return social;

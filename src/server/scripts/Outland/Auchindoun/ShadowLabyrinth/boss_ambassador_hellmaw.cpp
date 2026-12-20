@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -54,27 +54,26 @@ struct boss_ambassador_hellmaw : public BossAI
     {
         Reset();
 
-        if (instance->GetPersistentData(TYPE_RITUALISTS) != DONE)
-        {
-            isBanished = true;
-            me->SetImmuneToAll(true);
-
-            me->m_Events.AddEventAtOffset([this]()
-            {
-                DoCastSelf(SPELL_BANISH, true);
-            }, 500ms);
-        }
-        else
-        {
-            me->GetMotionMaster()->MovePath(PATH_ID_START, false);
-        }
+        if (!isBanished)
+            me->GetMotionMaster()->MoveWaypoint(PATH_ID_START, false);
     }
 
     void Reset() override
     {
         _Reset();
-        isBanished = false;
-        me->SetImmuneToAll(false);
+
+        // Reset() also runs from JustRespawned(), evade and respawn, so the banish must be re-applied here
+        isBanished = instance->GetPersistentData(TYPE_RITUALISTS) != DONE;
+        me->SetImmuneToAll(isBanished);
+
+        if (isBanished)
+        {
+            me->m_Events.AddEventAtOffset([this]()
+            {
+                if (isBanished)
+                    DoCastSelf(SPELL_BANISH, true);
+            }, 500ms);
+        }
     }
 
     void DoAction(int32 param) override
@@ -88,10 +87,10 @@ struct boss_ambassador_hellmaw : public BossAI
         DoPlaySoundToSet(me, SOUND_INTRO);
         isBanished = false;
         me->SetImmuneToAll(false);
-        me->GetMotionMaster()->MovePath(PATH_ID_START, false);
+        me->GetMotionMaster()->MoveWaypoint(PATH_ID_START, false);
     }
 
-    void JustEngagedWith(Unit*) override
+    void JustEngagedWith(Unit* who) override
     {
         if (isBanished)
         {
@@ -115,7 +114,7 @@ struct boss_ambassador_hellmaw : public BossAI
                 DoCastSelf(SPELL_ENRAGE, true);
             });
         }
-        _JustEngagedWith();
+        _JustEngagedWith(who);
     }
 
     void MoveInLineOfSight(Unit* who) override
@@ -142,7 +141,7 @@ struct boss_ambassador_hellmaw : public BossAI
         {
             me->m_Events.AddEventAtOffset([this]()
             {
-                me->GetMotionMaster()->MovePath(PATH_ID_PATHING, true);
+                me->GetMotionMaster()->MoveWaypoint(PATH_ID_PATHING, true);
             }, 20s);
         }
     }
@@ -185,27 +184,18 @@ struct boss_ambassador_hellmaw : public BossAI
         }
 
         // Make sure our attack is ready and we aren't currently casting before checking distance
+        bool mainHandSwung = false;
+
         if (me->isAttackReady())
         {
-            // xinef: prevent base and off attack in same time, delay attack at 0.2 sec
-            if (me->haveOffhandWeapon())
-            {
-                if (me->getAttackTimer(OFF_ATTACK) < ATTACK_DISPLAY_DELAY)
-                {
-                    me->setAttackTimer(OFF_ATTACK, ATTACK_DISPLAY_DELAY);
-                }
-            }
             me->AttackerStateUpdate(victim, BASE_ATTACK, false, ignoreCasting);
             me->resetAttackTimer();
+
+            mainHandSwung = true;
         }
 
-        if (me->haveOffhandWeapon() && me->isAttackReady(OFF_ATTACK))
+        if (me->haveOffhandWeapon() && me->isAttackReady(OFF_ATTACK) && !mainHandSwung)
         {
-            // xinef: delay main hand attack if both will hit at the same time (players code)
-            if (me->getAttackTimer(BASE_ATTACK) < ATTACK_DISPLAY_DELAY)
-            {
-                me->setAttackTimer(BASE_ATTACK, ATTACK_DISPLAY_DELAY);
-            }
             me->AttackerStateUpdate(victim, OFF_ATTACK, false, ignoreCasting);
             me->resetAttackTimer(OFF_ATTACK);
         }

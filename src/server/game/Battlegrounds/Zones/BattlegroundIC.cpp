@@ -1,14 +1,14 @@
 /*
  * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
  *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU Affero General Public License as published by the
- * Free Software Foundation; either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
  * more details.
  *
  * You should have received a copy of the GNU General Public License along
@@ -27,6 +27,7 @@
 #include "Vehicle.h"
 #include "WorldPacket.h"
 #include "WorldStatePackets.h"
+#include <iterator>
 
 void BattlegroundICScore::BuildObjectivesBlock(WorldPacket& data)
 {
@@ -74,12 +75,29 @@ void BattlegroundIC::DoAction(uint32 action, ObjectGuid guid)
         return;
 
     MotionTransport* transport = player->GetTeamId() == TEAM_ALLIANCE ? gunshipAlliance : gunshipHorde;
-    float x = BG_IC_HangarTrigger[player->GetTeamId()].GetPositionX();
-    float y = BG_IC_HangarTrigger[player->GetTeamId()].GetPositionY();
-    float z = BG_IC_HangarTrigger[player->GetTeamId()].GetPositionZ();
-    transport->CalculatePassengerPosition(x, y, z);
+    Position const& offset = BG_IC_HangarTrigger[player->GetTeamId()];
 
-    player->TeleportTo(GetMapId(), x, y, z, player->GetOrientation(), TELE_TO_NOT_LEAVE_TRANSPORT);
+    // Board the gunship before teleporting, so the player lands on the deck as a passenger and moves with it
+    if (Transport* oldTransport = player->GetTransport())
+        if (oldTransport != transport)
+            oldTransport->RemovePassenger(player);
+
+    // keep the player's facing, as before
+    float o = Position::NormalizeOrientation(player->GetOrientation() - transport->GetOrientation());
+
+    player->SetTransport(transport);
+    player->m_movementInfo.transport.guid = transport->GetGUID();
+    player->m_movementInfo.transport.pos.Relocate(offset.GetPositionX(), offset.GetPositionY(),
+        offset.GetPositionZ(), o);
+    player->AddUnitMovementFlag(MOVEMENTFLAG_ONTRANSPORT);
+    transport->AddPassenger(player);
+
+    float x = offset.GetPositionX();
+    float y = offset.GetPositionY();
+    float z = offset.GetPositionZ();
+    transport->CalculatePassengerPosition(x, y, z, &o);
+
+    player->TeleportTo(GetMapId(), x, y, z, o, TELE_TO_NOT_LEAVE_TRANSPORT);
 }
 
 void BattlegroundIC::HandlePlayerResurrect(Player* player)
@@ -179,7 +197,7 @@ void BattlegroundIC::PostUpdateImpl(uint32 diff)
                 if (siegeEngineWorkshopTimer <= diff)
                 {
                     uint8 siegeType = (nodePoint[i].faction == TEAM_ALLIANCE ? BG_IC_NPC_SIEGE_ENGINE_A : BG_IC_NPC_SIEGE_ENGINE_H);
-                    if (Creature* siege = GetBGCreature(siegeType)) // this always should be true
+                    if (Creature* siege = GetBgMap()->GetCreature(BgCreatures[siegeType]))
                         if (!siege->IsAlive())
                         {
                             // Check if creature respawn time is properly saved
@@ -384,7 +402,8 @@ bool BattlegroundIC::UpdatePlayerScore(Player* player, uint32 type, uint32 value
 
 void BattlegroundIC::FillInitialWorldStates(WorldPackets::WorldState::InitWorldStates& packet)
 {
-    packet.Worldstates.reserve(4+MAX_FORTRESS_GATES_SPAWNS+MAX_NODE_TYPES+1);
+    packet.Worldstates.reserve(packet.Worldstates.size() + 4 + MAX_FORTRESS_GATES_SPAWNS * 2
+        + MAX_NODE_TYPES * std::size(nodePoint[0].worldStates));
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_ALLIANCE_REINFORCEMENT_SET, 1);
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_HORDE_REINFORCEMENT_SET, 1);
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_ALLIANCE_REINFORCEMENT, factionReinforcements[TEAM_ALLIANCE]);
@@ -392,14 +411,16 @@ void BattlegroundIC::FillInitialWorldStates(WorldPackets::WorldState::InitWorldS
 
     for (uint8 i = 0; i < MAX_FORTRESS_GATES_SPAWNS; ++i)
     {
-        uint32 uws = GetWorldStateFromGateEntry(BG_IC_ObjSpawnlocs[i].entry, (GateStatus[GetGateIDFromEntry(BG_IC_ObjSpawnlocs[i].entry)] == BG_IC_GATE_DESTROYED));
-        packet.Worldstates.emplace_back(uws, 1);
+        uint32 entry = BG_IC_ObjSpawnlocs[i].entry;
+        bool destroyed = GateStatus[GetGateIDFromEntry(entry)] == BG_IC_GATE_DESTROYED;
+        packet.Worldstates.emplace_back(GetWorldStateFromGateEntry(entry, false), !destroyed);
+        packet.Worldstates.emplace_back(GetWorldStateFromGateEntry(entry, true), destroyed);
     }
 
-    for (uint8 i = 0; i < MAX_NODE_TYPES; ++i)
-        packet.Worldstates.emplace_back(nodePoint[i].worldStates[nodePoint[i].nodeState], 1);
-
-    packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_HORDE_REINFORCEMENT_SET, 1);
+    // Clear inactive icons too: the client can retain world states from a previous match.
+    for (ICNodePoint const& node : nodePoint)
+        for (uint32 worldState : node.worldStates)
+            packet.Worldstates.emplace_back(worldState, worldState == node.worldStates[node.nodeState]);
 }
 
 bool BattlegroundIC::SetupBattleground()
@@ -745,10 +766,73 @@ void BattlegroundIC::HandleContestedNodes(ICNodePoint* nodePoint)
             (*itr)->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
         }
     }
+    else if (nodePoint->nodeType == NODE_TYPE_DOCKS)
+    {
+        auto removeUnusedVehicles = [&](uint8 baseType, uint8 count)
+        {
+            for (uint8 i = 0; i < count; ++i)
+            {
+                uint8 type = baseType + i;
+                if (Creature* vehicle = GetBgMap()->GetCreature(BgCreatures[type]))
+                {
+                    if (Vehicle* veh = vehicle->GetVehicleKit())
+                        if (!veh->IsVehicleInUse())
+                        {
+                            respawnMap.erase(vehicle->GetGUID());
+                            DelCreature(type);
+                        }
+                }
+            }
+        };
+
+        uint8 glaiveBase = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_GLAIVE_THROWER_1_H : BG_IC_NPC_GLAIVE_THROWER_1_A);
+        removeUnusedVehicles(glaiveBase, MAX_GLAIVE_THROWERS_SPAWNS_PER_FACTION);
+
+        uint8 catapultBase = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_CATAPULT_1_H : BG_IC_NPC_CATAPULT_1_A);
+        removeUnusedVehicles(catapultBase, MAX_CATAPULTS_SPAWNS_PER_FACTION);
+    }
+    else if (nodePoint->nodeType == NODE_TYPE_REFINERY || nodePoint->nodeType == NODE_TYPE_QUARRY)
+    {
+        // nodePoint->faction is the assaulting team (set before this call);
+        // remove the siege damage buff from the team that previously controlled the node.
+        uint32 auraSpellId = (nodePoint->nodeType == NODE_TYPE_REFINERY) ? SPELL_OIL_REFINERY : SPELL_QUARRY;
+        RemoveAuraOnTeam(auraSpellId, GetOtherTeamId(nodePoint->faction));
+    }
     else if (nodePoint->nodeType == NODE_TYPE_WORKSHOP)
     {
         DelObject(BG_IC_GO_SEAFORIUM_BOMBS_1);
         DelObject(BG_IC_GO_SEAFORIUM_BOMBS_2);
+
+        for (uint8 i = 0; i < MAX_DEMOLISHERS_SPAWNS_PER_FACTION; ++i)
+        {
+            uint8 type = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_DEMOLISHER_1_H : BG_IC_NPC_DEMOLISHER_1_A) + i;
+            if (BgCreatures[type] && GetBgMap()->GetCreature(BgCreatures[type]))
+            {
+                if (Creature* demolisher = GetBgMap()->GetCreature(BgCreatures[type]))
+                {
+                    if (Vehicle* veh = demolisher->GetVehicleKit())
+                        if (!veh->IsVehicleInUse())
+                        {
+                            respawnMap.erase(demolisher->GetGUID());
+                            DelCreature(type);
+                        }
+                }
+            }
+        }
+
+        uint8 siegeType = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_SIEGE_ENGINE_H : BG_IC_NPC_SIEGE_ENGINE_A);
+        if (BgCreatures[siegeType] && GetBgMap()->GetCreature(BgCreatures[siegeType]))
+        {
+            if (Creature* siege = GetBgMap()->GetCreature(BgCreatures[siegeType]))
+            {
+                if (Vehicle* veh = siege->GetVehicleKit())
+                    if (!veh->IsVehicleInUse())
+                    {
+                        respawnMap.erase(siege->GetGUID());
+                        DelCreature(siegeType);
+                    }
+            }
+        }
     }
 }
 
@@ -865,43 +949,45 @@ void BattlegroundIC::HandleCapturedNodes(ICNodePoint* nodePoint, bool recapture)
                 if (siegeEngineWorkshopTimer < WORKSHOP_UPDATE_TIME)
                     siegeEngineWorkshopTimer = WORKSHOP_UPDATE_TIME;
 
-                if (!recapture)
+                for (uint8 i = 0; i < MAX_DEMOLISHERS_SPAWNS_PER_FACTION; ++i)
                 {
-                    for (uint8 i = 0; i < MAX_DEMOLISHERS_SPAWNS_PER_FACTION; ++i)
-                    {
-                        uint8 type = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_DEMOLISHER_1_A : BG_IC_NPC_DEMOLISHER_1_H) + i;
+                    uint8 type = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_DEMOLISHER_1_A : BG_IC_NPC_DEMOLISHER_1_H) + i;
 
-                        if (GetBgMap()->GetCreature(BgCreatures[type]))
-                            continue;
+                    if (GetBgMap()->GetCreature(BgCreatures[type]))
+                        continue;
 
-                        if (AddCreature(NPC_DEMOLISHER, type,
-                                        BG_IC_WorkshopVehicles[i].GetPositionX(), BG_IC_WorkshopVehicles[i].GetPositionY(),
-                                        BG_IC_WorkshopVehicles[i].GetPositionZ(), BG_IC_WorkshopVehicles[i].GetOrientation(),
-                                        RESPAWN_ONE_DAY))
-                            GetBGCreature(type)->SetFaction(BG_IC_Factions[(nodePoint->faction == TEAM_ALLIANCE ? TEAM_ALLIANCE : TEAM_HORDE)]);
-                    }
+                    if (AddCreature(NPC_DEMOLISHER, type,
+                                    BG_IC_WorkshopVehicles[i].GetPositionX(), BG_IC_WorkshopVehicles[i].GetPositionY(),
+                                    BG_IC_WorkshopVehicles[i].GetPositionZ(), BG_IC_WorkshopVehicles[i].GetOrientation(),
+                                    RESPAWN_ONE_DAY))
+                        GetBGCreature(type)->SetFaction(BG_IC_Factions[(nodePoint->faction == TEAM_ALLIANCE ? TEAM_ALLIANCE : TEAM_HORDE)]);
+                }
 
-                    uint8 siegeType = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_SIEGE_ENGINE_A : BG_IC_NPC_SIEGE_ENGINE_H);
-                    if (!GetBgMap()->GetCreature(BgCreatures[siegeType]))
-                    {
-                        AddCreature((nodePoint->faction == TEAM_ALLIANCE ? NPC_SIEGE_ENGINE_A : NPC_SIEGE_ENGINE_H), siegeType,
-                                    BG_IC_WorkshopVehicles[4].GetPositionX(), BG_IC_WorkshopVehicles[4].GetPositionY(),
-                                    BG_IC_WorkshopVehicles[4].GetPositionZ(), BG_IC_WorkshopVehicles[4].GetOrientation(),
-                                    RESPAWN_ONE_DAY);
-                    }
+                uint8 siegeType = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_SIEGE_ENGINE_A : BG_IC_NPC_SIEGE_ENGINE_H);
+                uint8 oppositeSiegeType = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_SIEGE_ENGINE_H : BG_IC_NPC_SIEGE_ENGINE_A);
 
-                    if (Creature* siegeEngine = GetBgMap()->GetCreature(BgCreatures[siegeType]))
-                    {
-                        siegeEngine->SetFaction(BG_IC_Factions[(nodePoint->faction == TEAM_ALLIANCE ? TEAM_ALLIANCE : TEAM_HORDE)]);
-                        siegeEngine->SetCorpseDelay(5 * MINUTE);
+                if (Creature* oppositeSiege = GetBgMap()->GetCreature(BgCreatures[oppositeSiegeType]))
+                {
+                    if (oppositeSiege->IsAlive())
+                        if (Vehicle* siegeVehicle = oppositeSiege->GetVehicleKit())
+                            if (!siegeVehicle->IsVehicleInUse())
+                                Unit::Kill(oppositeSiege, oppositeSiege);
+                }
 
-                        if (siegeEngine->IsAlive())
-                            if (Vehicle* siegeVehicle = siegeEngine->GetVehicleKit())
-                                if (!siegeVehicle->IsVehicleInUse())
-                                    Unit::Kill(siegeEngine, siegeEngine);
+                if (!GetBgMap()->GetCreature(BgCreatures[siegeType]))
+                {
+                    AddCreature((nodePoint->faction == TEAM_ALLIANCE ? NPC_SIEGE_ENGINE_A : NPC_SIEGE_ENGINE_H), siegeType,
+                                BG_IC_WorkshopVehicles[4].GetPositionX(), BG_IC_WorkshopVehicles[4].GetPositionY(),
+                                BG_IC_WorkshopVehicles[4].GetPositionZ(), BG_IC_WorkshopVehicles[4].GetOrientation(),
+                                RESPAWN_ONE_DAY);
+                }
 
-                        respawnMap[siegeEngine->GetGUID()] = GameTime::GetGameTime().count() + VEHICLE_RESPAWN_TIME;
-                    }
+                if (Creature* siegeEngine = GetBgMap()->GetCreature(BgCreatures[siegeType]))
+                {
+                    siegeEngine->SetFaction(BG_IC_Factions[(nodePoint->faction == TEAM_ALLIANCE ? TEAM_ALLIANCE : TEAM_HORDE)]);
+                    siegeEngine->SetCorpseDelay(5 * MINUTE);
+
+                    respawnMap[siegeEngine->GetGUID()] = GameTime::GetGameTime().count() + VEHICLE_RESPAWN_TIME;
                 }
 
                 for (uint8 i = 0; i < MAX_WORKSHOP_BOMBS_SPAWNS_PER_FACTION; ++i)
