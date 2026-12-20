@@ -678,14 +678,6 @@ public:
         me->DespawnOrUnsummon(3s, 0s);
     }
 
-    void TakeJump(Unit* passenger)
-    {
-        Position pos = me->GetPosition();
-        pos.m_positionZ += 10.0f;
-        me->NearTeleportTo(pos);
-        passenger->SetSpeedRate(MOVE_RUN, 5.0f);
-    }
-
     void IsSummonedBy(WorldObject* summoner) override
     {
         me->SetFacingToObject(summoner);
@@ -719,9 +711,7 @@ public:
 
             TakeJump(passenger);
             events.ScheduleEvent(EVENT_TAKE_OFF, 2s);
-            me->CastSpell(passenger, VEHICLE_SPELL_PARACHUTE, true);
             passenger->RemoveAurasDueToSpell(SPELL_WARNING_GRYPHON);
-            RemoveVehicleFlag();
         }
         else
             events.CancelEvent(EVENT_OFF_GRYPHON);
@@ -790,9 +780,14 @@ public:
             {
                 villager->ExitVehicle();
                 float angle = me->GetOrientation();
-                float x = me->GetPositionX() + cos(angle) * 4.0f;
-                float y = me->GetPositionY() + std::sin(angle) * 4.0f;
-                villager->GetMotionMaster()->MoveJump(x, y, 215.41f, 10.0f, 2.0f);
+                float distance = 4.0f;
+
+                float x = 0.0f, y = 0.0f;
+                me->GetNearPoint2D(x, y, distance, angle);
+
+                float z = me->GetMap()->GetHeight(me->GetPhaseMask(), x, y, me->GetPositionZ());
+
+                villager->GetMotionMaster()->MoveJump(x, y, z, 10.0f, 2.0f);
                 villager->GetMotionMaster()->MoveIdle();
                 villagerGUID = villager->GetGUID();
                 events.ScheduleEvent(EVENT_CHEER_VILLAGER, 2s);

@@ -116,7 +116,7 @@ private:
     uint32 m_DismissTimer;
 
 protected:
-    void RemoveVehicleFlag();
+    void TakeJump(Unit* passenger);
 };
 
 #endif

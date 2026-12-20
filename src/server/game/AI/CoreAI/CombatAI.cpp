@@ -339,10 +339,25 @@ int32 VehicleAI::Permissible(Creature const* creature)
     return PERMIT_BASE_NO;
 }
 
-/**
- * @brief Remove a flag "Spell Click"
- */
-void VehicleAI::RemoveVehicleFlag()
+void VehicleAI::TakeJump(Unit* passenger)
 {
-    me->RemoveNpcFlag(UNIT_NPC_FLAG_SPELLCLICK);
+    if (!passenger)
+        return;
+
+    float const posX = passenger->GetPositionX();
+    float const posY = passenger->GetPositionY();
+    float const posZ = passenger->GetPositionZ();
+    float const groundZ = passenger->GetMapHeight(posX, posY, posZ, true, MAX_FALL_DISTANCE);
+
+    constexpr float MinParachuteHeight = 4.0f;
+
+    // If the ground cannot be found, assume the passenger is high up
+    // and open the parachute anyway, just to be safe.
+    bool const highEnough = groundZ <= INVALID_HEIGHT || (posZ - groundZ) >= MinParachuteHeight;
+
+    if (highEnough && !passenger->HasAura(VEHICLE_SPELL_PARACHUTE))
+        me->CastSpell(passenger, VEHICLE_SPELL_PARACHUTE, true);
+
+    // Forces the passenger to start falling, opening the parachute
+    passenger->KnockbackFrom(posX, posY, 0.0f, 0.0f);
 }

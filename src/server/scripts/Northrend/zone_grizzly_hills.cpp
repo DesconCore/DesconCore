@@ -1260,15 +1260,6 @@ public:
         }
     }
 
-    void TakeJump(Unit* passenger)
-    {
-        Position pos = me->GetPosition();
-        pos.m_positionY -= 10.0f;
-        pos.m_positionZ += 15.0f;
-        me->SetPosition(pos);
-        passenger->SetSpeedRate(MOVE_RUN, 5.0f);
-    }
-
     void MovementInform(uint32 type, uint32 id) override
     {
         if (type == POINT_MOTION_TYPE && id == POINT_DESPAWN)
@@ -1280,10 +1271,8 @@ public:
         if (!apply)
         {
             events.ScheduleEvent(EVENT_TAKE_OFF, 1s);
-            me->CastSpell(passenger, VEHICLE_SPELL_PARACHUTE, true);
             passenger->RemoveAurasDueToSpell(SPELL_WARNING_FLAMEBRINGER);
             TakeJump(passenger);
-            RemoveVehicleFlag();
         }
         else
             me->RemoveNpcFlag(UNIT_NPC_FLAG_GOSSIP);
