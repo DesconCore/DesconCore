@@ -1,7 +1,55 @@
-// Resolved merge for boss_infinite.cpp
-// Replace everything from "struct boss_infinite_corruptor" to the end of
-// the file with the code below. Keep the includes and enums above it
-// (Spells, Events, Yells and Misc, including SAY_SUCCESS).
+/*
+ * This file is part of the AzerothCore Project. See AUTHORS file for Copyright information
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "CreatureScript.h"
+#include "ScriptedCreature.h"
+#include "culling_of_stratholme.h"
+
+enum Spells
+{
+    SPELL_CORRUPTING_BLIGHT                     = 60588,
+    SPELL_VOID_STRIKE                           = 60590,
+    SPELL_CORRUPTION_OF_TIME_AURA               = 60451,
+    SPELL_CORRUPTION_OF_TIME_CHANNEL            = 60422,
+    SPELL_CHANNEL_VISUAL                        = 31387
+};
+
+enum Events
+{
+    EVENT_SPELL_CORRUPTING_BLIGHT               = 1,
+    EVENT_SPELL_VOID_STRIKE                     = 2,
+    EVENT_SPELL_CHANNEL_VISUAL                  = 3,
+    EVENT_SPELL_CORRUPTION_OF_TIME_CHANNEL      = 4
+};
+
+enum Yells
+{
+    SAY_AGGRO                                   = 0,
+    SAY_DEATH                                   = 1,
+    SAY_FAIL                                    = 2,
+    SAY_THANKS                                  = 0
+};
+
+enum Misc
+{
+    SAY_SUCCESS                                 = 0,
+
+    MOVEMENT_TIME_RIFT                          = 1
+};
 
 struct boss_infinite_corruptor : public BossAI
 {

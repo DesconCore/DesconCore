@@ -36,6 +36,7 @@
 #include "WaypointMgr.h"
 #include <list>
 #include <unordered_map>
+#include <CreatureTextMgr.h>
 
  /********
  QUEST Conversing With the Depths (12032)
