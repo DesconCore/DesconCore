@@ -201,8 +201,10 @@ void SpellMgr::LoadSpellInfoCorrections()
         25425,  // Shoot
         45761,  // Shoot
         42611,  // Shoot
+        42530,  // Shoot Flame Arrow
         42447,  // Snowball
         61588,  // Blazing Harpoon
+        42616,  // Cannon Fire
         36327   // Shoot Arcane Explosion Arrow
         }, [](SpellInfo* spellInfo)
     {
@@ -5236,6 +5238,13 @@ void SpellMgr::LoadSpellInfoCorrections()
     {
         spellInfo->SpellFamilyName = SPELLFAMILY_POTION;
         spellInfo->CategoryEntry = sSpellCategoryStore.LookupEntry(79);
+    });
+
+    // Duel Aura Check 01
+    // Infinite aura blocking new Death Knight Initiate duels, only the initiate on the same map can remove it
+    ApplySpellFix({ 54238 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AuraInterruptFlags |= AURA_INTERRUPT_FLAG_CHANGE_MAP;
     });
 
     for (uint32 i = 0; i < GetSpellInfoStoreSize(); ++i)
