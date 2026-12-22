@@ -33,6 +33,7 @@
 #include "SpellInfo.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
+#include "Vehicle.h"
 #include "WaypointMgr.h"
 #include "WorldStateDefines.h"
 #include <limits>
@@ -2922,6 +2923,136 @@ struct npc_valkyr_battle_maiden : public PassiveAI
     }
 };
 
+
+/*######
+## Quest: An End To All Things... (custom scripts kept from DesconCore)
+## npc_frostbrood_vanquisher / spell_devour_humanoid / npc_crusader /
+## spell_12779_call_of_the_frostbrood
+######*/
+
+enum QuestAnEndToAllThingsCustom
+{
+    SPELL_BOUNDARY_WARNING          = 51272,
+    SPELL_DEVOUR_HUMANOID_CUSTOM    = 53110,
+    SPELL_DEVOUR_CONTROL_VEHICLE    = 53111,
+
+    SAY_CRUSADER_AGGRO              = 0
+};
+
+enum FrostbroodCustom
+{
+    SAY_FROSTBROOD_0 = 0
+};
+
+struct npc_frostbrood_vanquisher : public VehicleAI
+{
+    npc_frostbrood_vanquisher(Creature* creature) : VehicleAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        if (Player* player = summoner->ToPlayer())
+            sCreatureTextMgr->SendChat(me, SAY_FROSTBROOD_0, player, CHAT_MSG_ADDON, LANG_ADDON, TEXT_RANGE_NORMAL, 0, TEAM_NEUTRAL, false, player);
+    }
+
+    void PassengerBoarded(Unit* passenger, int8 seatId, bool apply) override
+    {
+        // Only apply the skill Devour Humanoid
+        if (!apply && seatId == 0)
+        {
+            if (Vehicle* frostbrood = me->GetVehicleKit())
+            {
+                if (Unit* crusader = frostbrood->GetPassenger(1))
+                {
+                    if (!crusader->IsCreature())
+                        return;
+                }
+            }
+
+            passenger->RemoveAurasDueToSpell(SPELL_BOUNDARY_WARNING);
+            TakeJump(passenger);
+        }
+    }
+};
+
+// 53110 - Devour Humanoid (custom checks, kept alongside spell_q12779_an_end_to_all_things)
+class spell_devour_humanoid : public SpellScript
+{
+    PrepareSpellScript(spell_devour_humanoid);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DEVOUR_CONTROL_VEHICLE });
+    }
+
+    SpellCastResult CheckRequirement()
+    {
+        if (!GetCaster()->HasAura(SPELL_DEVOUR_CONTROL_VEHICLE))
+            return SPELL_CAST_OK;
+        return SPELL_FAILED_DONT_REPORT;
+    }
+
+    SpellCastResult CheckCast()
+    {
+        uint32 cEntry[2] = { NPC_HEARTHGLEN_CRUSADER, NPC_TIRISFAL_CRUSADER };
+        for (uint8 i = 0; i < 2; i++)
+            if (GetCaster()->FindNearestCreature(cEntry[i], 15.0f, true))
+                return SPELL_CAST_OK;
+        return SPELL_FAILED_OUT_OF_RANGE;
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_devour_humanoid::CheckRequirement);
+        OnCheckCast += SpellCheckCastFn(spell_devour_humanoid::CheckCast);
+    }
+};
+
+struct npc_crusader : public CreatureAI
+{
+    npc_crusader(Creature* creature) : CreatureAI(creature) { }
+
+    void Reset() override
+    {
+        me->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_NPC);
+    }
+
+    void JustEngagedWith(Unit* /*who*/) override
+    {
+        Talk(SAY_CRUSADER_AGGRO);
+    }
+
+    void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_DEVOUR_HUMANOID_CUSTOM)
+            return;
+    }
+
+    void UpdateAI(uint32 /*diff*/) override
+    {
+        if (!UpdateVictim())
+            return;
+
+        DoMeleeAttackIfReady();
+    }
+};
+
+class spell_12779_call_of_the_frostbrood : public SpellScript
+{
+    PrepareSpellScript(spell_12779_call_of_the_frostbrood);
+
+    void SetDest(SpellDestination& dest)
+    {
+        // Adjust effect summon position
+        Position const offset = { 0.0f, 0.0f, 5.0f, 0.0f };
+        dest.RelocateOffset(offset);
+    }
+
+    void Register() override
+    {
+        OnDestinationTargetSelect += SpellDestinationTargetSelectFn(spell_12779_call_of_the_frostbrood::SetDest, EFFECT_0, TARGET_DEST_CASTER);
+    }
+};
+
 void AddSC_the_scarlet_enclave()
 {
     RegisterSpellScript(spell_q12641_death_comes_from_on_high_summon_ghouls);
@@ -2945,4 +3076,8 @@ void AddSC_the_scarlet_enclave()
     RegisterCreatureAI(npc_acherus_necromancer);
     RegisterCreatureAI(npc_gothik_the_harvester);
     RegisterCreatureAI(npc_highlord_darion_mograine);
+    RegisterCreatureAI(npc_frostbrood_vanquisher);
+    RegisterSpellScript(spell_devour_humanoid);
+    RegisterCreatureAI(npc_crusader);
+    RegisterSpellScript(spell_12779_call_of_the_frostbrood);
 }
