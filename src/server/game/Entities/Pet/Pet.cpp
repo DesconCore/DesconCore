@@ -2325,11 +2325,19 @@ void Pet::CastPetAuras(bool current)
 
     for (PetAuraSet::const_iterator itr = owner->m_petAuras.begin(); itr != owner->m_petAuras.end();)
     {
-        PetAura const* pa = *itr;
+        auto const [spellId, effIndex] = *itr;
         ++itr;
 
+        PetAura const* pa = sSpellMgr->GetPetAura(spellId, effIndex);
+        if (!pa)
+        {
+            // Stale entry (e.g. removed by `.reload spell_pet_auras`): drop it.
+            owner->RemovePetAura(spellId, effIndex);
+            continue;
+        }
+
         if (!current && pa->IsRemovedOnChangePet())
-            owner->RemovePetAura(pa);
+            owner->RemovePetAura(spellId, effIndex);
         else
             CastPetAura(pa);
     }

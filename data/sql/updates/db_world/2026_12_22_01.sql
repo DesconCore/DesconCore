@@ -1,8 +1,4 @@
--- DB update 2026_12_22_00 -> 2026_12_22_01
---
--- Eye of Dar'Khan spawn guid 13119 was set to waypoint movement
--- (MovementType = 2) but has no waypoint path (path id 0), which logs
--- "doesn't have waypoint path id: 0" on startup. Upstream spawns of
--- this creature use idle or random movement, never a waypoint path,
--- so set this spawn to idle.
-UPDATE `creature` SET `MovementType` = 0 WHERE `guid` = 13119;
+-- Eye of Dar'Khan (16320) spawns with waypoint movement but no path.
+-- The runtime GUID low value from the log is not the creature spawn guid,
+-- so target the entry instead of a single guid.
+UPDATE `creature` SET `MovementType` = 0 WHERE `id` = 16320 AND `MovementType` = 2;
