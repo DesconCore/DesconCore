@@ -5,4 +5,4 @@
 -- "doesn't have waypoint path id: 0" on startup. Upstream spawns of
 -- this creature use idle or random movement, never a waypoint path,
 -- so set this spawn to idle.
-UPDATE `creature` SET `MovementType` = 0, `CurrentWaypointID` = 0 WHERE `guid` = 13119;
+UPDATE `creature` SET `MovementType` = 0 WHERE `guid` = 13119;
